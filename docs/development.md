@@ -19,8 +19,10 @@ python3 -m venv --clear --without-pip .venv
 
 ```shell
 .venv/bin/python -m pytest -q                                   # 约 1 分钟，主要是 judge 的测试
-git ls-files -z '*.py' | xargs -0 .venv/bin/python -m pyflakes
+git ls-files -z --cached --others --exclude-standard '*.py' | xargs -0 .venv/bin/python -m pyflakes
 ```
+
+lint 命令包含还没 `git add` 的新文件。如果删了文件但还没提交，它会报 `No such file`；Stop hook 会自动跳过这类文件。
 
 ## Claude Code 的自动检查（`.claude/settings.json`）
 

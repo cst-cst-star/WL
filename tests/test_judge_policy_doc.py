@@ -11,8 +11,12 @@ ID_LINE = re.compile(r"^\s*-\s+\*\*((?:P-\d+(?:\.\d+)*)|(?:J-\d+))\*\*.*$", re.M
 
 
 def test_policy_ids_parse_and_are_unique():
-    ids = load_ids(POLICY)
-    assert ids.clauses and ids.precedents == frozenset()  # YK's precedents were deliberately left behind
+    assert load_ids(POLICY).clauses  # load_ids raises on a duplicate ID
+
+
+def test_policy_without_precedents_parses():
+    ids = load_ids("- **P-1.1** A clause. (source: test)\n\n## J Precedents\n\nNone yet.\n")
+    assert ids.clauses == {"P-1.1"} and ids.precedents == frozenset()
 
 
 def test_policy_has_every_section():
