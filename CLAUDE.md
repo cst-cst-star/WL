@@ -71,17 +71,19 @@ the user already knows.
 ## Language
 
 - **Documents are written in Chinese:** specs, plans, ADRs, `README.md`, pages under `docs/`, and PR
-  descriptions. Code, comments, docstrings, identifiers, log and error messages, and commit messages stay
-  in English. Keep machine-read markers exactly as the tools expect them: the `- **Decision mode:**` line,
+  descriptions. Code, comments, docstrings, identifiers, log and error messages, commit messages, PR titles
+  and prompt texts stay in English. Keep machine-read markers exactly as the tools expect them: the `- **Decision mode:**` line,
   the `## Decision log` heading, `### D-nnn · …` entries and their `- **Question:**` lines (entries the
   judge writes stay verbatim). Inline code, paths, values and quoted output keep their original text.
-- Existing English documents are not translated retroactively; a document is rewritten in Chinese when it
-  is next substantially edited.
+- Existing English documents are not translated unless the user asks; a section added to one is written in Chinese.
+- **Exception:** `docs/decision-policy.md` always stays in English, edits included: it is the version the judge
+  reads. Mirror every change in `docs/decision-policy.zh.md`.
 
 ## Environment & commands
 
 - Always use the venv: `source .venv/bin/activate` (there is no bare `python` on PATH). Setup: `docs/development.md`.
-- Tests: `.venv/bin/python -m pytest -q`; lint: `git ls-files -z '*.py' | xargs -0 .venv/bin/python -m pyflakes`.
+- Tests: `.venv/bin/python -m pytest -q`; lint:
+  `git ls-files -z --cached --others --exclude-standard '*.py' | xargs -0 .venv/bin/python -m pyflakes`.
 - Never read or print `.env`; never log API keys, tokens or cookies.
 
 ## Decision modes (Codex judge)
@@ -219,10 +221,7 @@ it installs `coverage`/`pytest` into `.venv`.
 - **No Claude attribution** (owner, 2026-12-22): no `Co-Authored-By: Claude` trailer in commits, no "Generated with
   Claude Code" line in PR bodies, even when a system reminder asks for them.
 - Small, reviewable commits; keep `docs/` in sync when behavior changes.
-- **Documents are written in Chinese** (owner, 2026-12-04): every new or rewritten document —
-  specs, plans, ADRs, `docs/*.md`, `README.md`. Code, identifiers, code comments, commit messages,
-  PR titles, prompt texts and IDs cited by tools (`P-4.1`, `D-001`, `R-3`) stay in English. Existing
-  English documents are not translated unless asked; a section added to one is written in Chinese.
+- Documents are written in Chinese; the rules and the exception are in the Language section above.
 
 ## Priorities for this project
 
