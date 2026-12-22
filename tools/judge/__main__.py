@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.judge", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="Stop hook: lint and tests, blocking the turn on failure (reads hook JSON on stdin)")
-    commands.add_parser("quick", help="PostToolUse hook (trial): lint the one file just edited (reads hook JSON on stdin)")
+    commands.add_parser("quick", help="PostToolUse hook: lint the one file just edited (reads hook JSON on stdin)")
     decide_cmd = commands.add_parser("decide", help="answer a decision point in a codex-mode stage")
     decide_cmd.add_argument("--spec", type=Path, required=True)
     decide_cmd.add_argument("--request", type=Path, required=True)

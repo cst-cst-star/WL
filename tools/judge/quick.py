@@ -1,8 +1,8 @@
-"""`quick`: a PostToolUse hook that lints the one file Claude just edited (TRIAL, see docs/development.md).
+"""`quick`: a PostToolUse hook that lints the one file Claude just edited (see docs/development.md).
 
 pyflakes for a .py file (~0.2 s), eslint for a .ts/.tsx file under frontend/ (~3 s). A finding is shown to
 Claude right after the edit instead of at the end of the turn, where the Stop hook (`check`) still runs the
-full gate. Every check is appended to .git/judge/quick-log.jsonl so the trial can be judged on data: how
+full gate. Every check is appended to .git/judge/quick-log.jsonl so its value can be judged on data: how
 often it caught something, and what it cost. Other files, and files outside the repository, are ignored.
 """
 import json

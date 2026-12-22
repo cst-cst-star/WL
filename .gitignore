@@ -19,3 +19,6 @@ frontend/*.tsbuildinfo
 # unclebob quality-gate tools (crapper, dryer, mutator)
 .metrics/
 target/
+
+# Skill workspaces and local scratch files
+.superpowers/
