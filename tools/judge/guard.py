@@ -95,6 +95,11 @@ def defines_prompt(text: str) -> bool:
     return bool(_PROMPT_DEFINITION.search(text))
 
 
+def is_product_module(path: str) -> bool:
+    """Any Python file outside tests/ and tools/: wherever product code lives, its prompts are guarded."""
+    return path.endswith(".py") and not path.startswith(("tests/", "tools/"))
+
+
 def _path_hits(path: str, prompt_files: Collection[str]) -> set[GuardHit]:
     hits = set()
     if _is_protected(path):
@@ -131,7 +136,7 @@ def t0_hits(paths: Iterable[str], diff: str, prompt_files: Collection[str] = ())
     for change in _parse(diff):
         for path in change.paths:
             hits |= _path_hits(path, prompt_files)
-            if path.startswith("analysis/") and _count(_PROMPT, change.added + change.removed):
+            if is_product_module(path) and _count(_PROMPT, change.added + change.removed):
                 hits.add(GuardHit("prompt", path))
             if path.startswith("tests/") and _weakens_tests(change):
                 hits.add(GuardHit("test-weakening", path))

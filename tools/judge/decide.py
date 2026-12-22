@@ -17,7 +17,7 @@ from .codex import CodexSettings, log_fields, run_metadata
 from .context import PromptContext, build_prompt, read_changed
 from .errors import error_fields, record
 from .git import changed_files, commit_exists, resolve, show_at, show_head, untracked_files, working_diff
-from .guard import changed_paths, defines_prompt, normalise, t0_hits
+from .guard import changed_paths, defines_prompt, is_product_module, normalise, t0_hits
 from .ledger import append_entry, count_rejects, mode_line, parse_modes
 from .models import DecisionRequest, DecisionVerdict, JudgeError, output_schema
 from .policy import PolicyIds, load_ids
@@ -48,10 +48,10 @@ def load_committed_policy(repo: Path) -> PolicyIds:
 
 
 def _prompt_modules(repo: Path, paths: set[str]) -> set[str]:
-    """Python modules under analysis/ that define a prompt constant, now or at HEAD."""
+    """Product modules that define a prompt constant, now or at HEAD."""
     found = set()
     for path in filter(None, map(normalise, paths)):
-        if not (path.startswith("analysis/") and path.endswith(".py")):
+        if not is_product_module(path):
             continue
         current = (read_no_follow(repo, path) or b"").decode("utf-8", errors="replace")  # never through a link
         if defines_prompt(current) or defines_prompt(show_head(repo, path) or ""):

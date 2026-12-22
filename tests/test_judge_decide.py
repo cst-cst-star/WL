@@ -178,7 +178,7 @@ def test_prompt_body_edit_escalates_without_calling_codex(tmp_path, monkeypatch)
 
 
 def test_touching_a_prompt_module_escalates_before_the_edit(tmp_path, monkeypatch):
-    module = "analysis/knowledge/specialist.py"
+    module = "src/agent.py"
     repo = make_repo(tmp_path / "repo", {
         "docs/spec.md": SPEC, "docs/decision-policy.md": POLICY, module: 'KNOWLEDGE_PROMPT = "x"\n',
     })

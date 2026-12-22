@@ -1,6 +1,7 @@
 import pytest
 
-from tools.judge.guard import SECRET_GLOBS, GuardHit, changed_paths, defines_prompt, secret_like, t0_hits
+from tools.judge.guard import (SECRET_GLOBS, GuardHit, changed_paths, defines_prompt, is_product_module, secret_like,
+                               t0_hits)
 
 
 def diff_for(path, *lines, header=()):
@@ -28,7 +29,7 @@ def test_any_pyproject_change_is_a_dependency_hit():
     assert ("dependency", "pyproject.toml") in rules(t0_hits([], diff))
 
 
-def test_prompt_constant_edit_in_analysis_is_a_hit():
+def test_prompt_constant_edit_is_a_hit():
     diff = diff_for("analysis/knowledge/specialist.py", '+KNOWLEDGE_PROMPT = "new"')
     assert ("prompt", "analysis/knowledge/specialist.py") in rules(t0_hits([], diff))
 
@@ -38,7 +39,19 @@ def test_prompt_version_edit_is_a_hit():
     assert ("prompt", "analysis/knowledge/specialist.py") in rules(t0_hits([], diff))
 
 
-def test_prompt_word_outside_analysis_is_not_a_hit():
+@pytest.mark.parametrize("path, expected", [
+    ("src/x.py", True), ("app.py", True), ("tests/test_x.py", False), ("tools/x.py", False), ("src/x.md", False),
+])
+def test_product_modules_are_python_outside_tests_and_tools(path, expected):
+    assert is_product_module(path) is expected
+
+
+def test_prompt_constant_edit_in_any_product_module_is_a_hit():
+    diff = diff_for("src/agent.py", '+AGENT_PROMPT = "new"')
+    assert ("prompt", "src/agent.py") in rules(t0_hits([], diff))
+
+
+def test_prompt_word_outside_product_code_is_not_a_hit():
     diff = diff_for("tests/test_x.py", '+KNOWLEDGE_PROMPT = "new"')
     assert not any(hit.rule == "prompt" for hit in t0_hits([], diff))
 

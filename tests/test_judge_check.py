@@ -16,6 +16,18 @@ class FakeRunner:
         return self.results.get(name, (0, ""))
 
 
+class RecordingRunner(FakeRunner):
+    """Also keeps each full command, for tests about what a tool is asked to check."""
+
+    def __init__(self):
+        super().__init__()
+        self.full = []
+
+    def __call__(self, command, cwd):
+        self.full.append(command)
+        return super().__call__(command, cwd)
+
+
 def hook(session="s1"):
     return {"session_id": session, "stop_hook_active": False}
 
@@ -25,6 +37,22 @@ def test_pass_is_silent_and_runs_lint_then_tests(tmp_path):
     runner = FakeRunner()
     assert check(repo, hook(), runner) is None
     assert runner.commands == ["pyflakes", "pytest"]
+
+
+def test_lint_covers_every_listed_python_file(tmp_path):
+    repo = make_repo(tmp_path / "repo", {"src/a.py": "x = 1\n", "gone.py": "x = 1\n"})
+    write(repo, "new/b.py", "y = 1\n")  # untracked
+    (repo / "gone.py").unlink()  # tracked, but deleted in the working tree
+    runner = RecordingRunner()
+    check(repo, hook(), runner)
+    assert runner.full[0][3:] == ["new/b.py", "src/a.py"]
+
+
+def test_repo_without_python_files_skips_lint(tmp_path):
+    repo = make_repo(tmp_path / "repo", {"README.md": "hello\n"})
+    runner = FakeRunner()
+    assert check(repo, hook(), runner) is None
+    assert runner.commands == ["pytest"]  # pyflakes without arguments would wait on stdin
 
 
 def test_unchanged_tree_after_pass_is_skipped(tmp_path):
@@ -214,7 +242,7 @@ FRONTEND = ["typecheck", "lint", "test"]
 
 
 def frontend_repo(tmp_path):
-    repo = make_repo(tmp_path / "repo", {"README.md": "hello\n", "frontend/package.json": "{}\n", "frontend/src/a.ts": "1\n"})
+    repo = make_repo(tmp_path / "repo", {"README.md": "hello\n", "app.py": "x = 1\n", "frontend/package.json": "{}\n", "frontend/src/a.ts": "1\n"})
     (repo / "frontend" / "node_modules").mkdir()  # ignored by the real .gitignore; untracked here, outside the scope
     (repo / ".gitignore").write_text("frontend/node_modules/\n")
     return repo
@@ -238,7 +266,7 @@ def test_python_only_edit_after_a_pass_skips_the_frontend(tmp_path):
     repo = frontend_repo(tmp_path)
     runner = FakeRunner()
     check(repo, hook(), runner)
-    write(repo, "app.py", "x = 1\n")
+    write(repo, "app.py", "x = 2\n")
     check(repo, hook(), runner)
     assert runner.commands == ["pyflakes", "pytest", *FRONTEND, "pyflakes", "pytest"]
 

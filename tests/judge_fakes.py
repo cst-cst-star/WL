@@ -10,13 +10,13 @@ def git(repo: Path, *args: str) -> str:
 
 
 def make_repo(root: Path, files: dict[str, str | bytes] | None = None) -> Path:
-    """A git repo with one commit holding `files` (default: a README)."""
+    """A git repo with one commit holding `files` (default: a README and a Python file)."""
     root.mkdir(parents=True, exist_ok=True)
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.email", "test@example.org")
     git(root, "config", "user.name", "test")
     git(root, "config", "commit.gpgsign", "false")
-    for path, content in (files or {"README.md": "hello\n"}).items():
+    for path, content in (files or {"README.md": "hello\n", "app.py": "x = 1\n"}).items():
         write(root, path, content)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "initial")

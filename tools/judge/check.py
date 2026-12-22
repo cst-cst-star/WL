@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from .git import fingerprint_diff, git_dir, head_sha, tree_id, untracked_files
+from .git import fingerprint_diff, git_dir, head_sha, listed_files, tree_id, untracked_files
 from .models import JudgeError
 
 MAX_BLOCKS = 3
@@ -68,11 +68,11 @@ def frontend_fingerprint(repo: Path) -> str:
 
 
 def _commands(repo: Path) -> list[tuple[str, list[str]]]:
-    root_scripts = sorted(path.name for path in repo.glob("*.py"))
-    return [
-        ("pyflakes", [sys.executable, "-m", "pyflakes", "analysis", "tests", "tools", *root_scripts]),
-        ("pytest", [sys.executable, "-m", "pytest", "-q"]),
-    ]
+    """Lint every Python file git lists, so a new source directory is covered without configuration."""
+    python_files = sorted(path for path in listed_files(repo) if path.endswith(".py") and (repo / path).is_file())
+    # Without file arguments pyflakes would read stdin and hang, so an empty list means no lint command.
+    lint = [("pyflakes", [sys.executable, "-m", "pyflakes", *python_files])] if python_files else []
+    return [*lint, ("pytest", [sys.executable, "-m", "pytest", "-q"])]
 
 
 def _frontend_commands() -> list[tuple[str, list[str]]]:
