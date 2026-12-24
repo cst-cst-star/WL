@@ -38,22 +38,28 @@ async function login() {
   }, { agentName: "WL", getDeviceId: () => deviceId });
 }
 
-async function pickModel() {
+// The plan's catalog is { models: [{ slug, display_name, visibility }] }, not the { data: [{ id }] } of API keys.
+async function planModels() {
   const resolved = await models.getAuth("openai");
   const response = await fetch("https://api.openai.com/v1/models", {
     headers: { authorization: `Bearer ${resolved.auth.apiKey}` },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) console.log(`模型列表不可用（HTTP ${response.status}），改用默认模型。`);
-  const ids = response.ok ? (await response.json()).data.map((m) => m.id) : [];
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const body = await response.json();
+  if (!Array.isArray(body.models)) throw new Error(`unexpected shape, keys: ${Object.keys(body).join(", ")}`);
+  return body.models.filter((m) => m.visibility === "list").map((m) => m.slug);
+}
+
+async function pickModel() {
+  const ids = await planModels().catch((error) => {
+    console.log(`模型列表不可用（${error.message}），改用默认模型。`);
+    return [];
+  });
   if (ids.length) console.log(`套餐可用的模型：${ids.join(", ")}`);
-  const id = wantedModel
-    ?? PREFERRED.find((m) => ids.includes(m))
-    ?? ids.find((m) => models.getModel("openai", m))
-    ?? PREFERRED[0];
-  const model = models.getModel("openai", id);
-  if (!model) throw new Error(`pi does not know the model ${id}`);
-  return model;
+  const id = wantedModel ?? PREFERRED.find((m) => ids.includes(m)) ?? ids[0] ?? PREFERRED[0];
+  // The plan may offer a model newer than pi's catalog: reuse a known model's settings under its name.
+  return models.getModel("openai", id) ?? { ...models.getModel("openai", PREFERRED[0]), id, name: id };
 }
 
 async function ask(model, messages, label) {
