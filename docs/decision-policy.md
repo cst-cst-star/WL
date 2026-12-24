@@ -12,7 +12,9 @@ cites at least one clause below.
 
 ## P-1 Goal
 
-- **P-1.1** The project goal is not set yet. Until the owner writes it here, escalate every decision whose answer depends on what the project is for. (source: spec 2026-12-22 §4)
+- **P-1.1** WL is an open-source, locally run study tool for one learner that follows a PDF textbook: the AI explains in the book's order, side questions never enter the main conversation, and notes are organised automatically and written to Obsidian. Prefer the option that serves this path. (source: spec 2026-12-24 §1–2)
+- **P-1.2** Never choose an option that forces exercises before reading on, overwrites the learner's own notes, or hides that a formula or source reference is uncertain. (source: spec 2026-12-24 §2)
+- **P-1.3** Anything the spec lists as out of scope for v1 needs the owner: escalate. (source: spec 2026-12-24 §2)
 
 ## P-2 Value order
 

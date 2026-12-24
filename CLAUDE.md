@@ -1,12 +1,18 @@
 # WL — Project Instructions
 
-## Goal: not set yet
+## Goal
 
-The owner has not decided what WL is or which stack it uses. **Owner: replace this paragraph** with what
-the product does, for whom, and the stack; then update P-1 in `docs/decision-policy.md`. Until then, ask
-instead of assuming what the project is for.
+WL is an open-source study tool that runs on the learner's own computer and follows a PDF textbook: the
+page is on the left, the AI on the right. The AI explains the section in the book's order, side questions
+stay out of the main conversation, and notes are organised automatically and written to Obsidian. The aim
+is mastery at a good pace, not exercises that gate the reading. Design:
+`docs/superpowers/specs/2026-12-24-wl-v1-design.md`.
 
-What already holds, whatever the goal turns out to be:
+Stack: TypeScript, Node, React and SQLite in `app/`; model access through pi (`@earendil-works/pi-ai`)
+behind one adapter. The judge tooling in `tools/` stays in Python. WL is MIT-licensed: learn from AGPL
+projects such as LearnHarness, but never copy their code.
+
+What holds for every change:
 
 - **Fundamentals over features.** Write clean, idiomatic, well-typed code: clear module
   boundaries, explicit data contracts, bounded concurrency, explicit error handling, tests,
@@ -148,10 +154,10 @@ RAG/memory, evaluation or deployment — not for routine edits.
 - Explicit over implicit: no global mutable state, no hidden shared context, no circular imports.
 
 ### Contracts & data
-- Define the schema (Pydantic) before implementing; validate at every boundary.
+- Define the schema (Zod in TypeScript, Pydantic in Python) before implementing; validate at every boundary.
 - Pass structured objects between stages, never unconstrained dicts or free-form text.
 - Distinguish `None`, empty list and failure — never use an empty value to disguise failure.
-- Python assigns all formal IDs; the LLM may only use temporary refs that a resolver maps
+- The program assigns all formal IDs; the LLM may only use temporary refs that a resolver maps
   (e.g. `block_ref` → `block_id`, `evidence_ref` → `evidence_id`). Reject missing,
   duplicate or out-of-scope references.
 - Ordering comes from explicit fields (e.g. an index), never from call/completion order.

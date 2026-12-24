@@ -12,7 +12,7 @@ cookies.txt
 outputs/
 
 # Frontend dependencies and build output: built locally, never committed
-frontend/node_modules/
+node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
 
