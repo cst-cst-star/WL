@@ -1,0 +1,178 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import type { Book, ParseProgress, Section, SelectionInput } from "../shared/contracts.ts";
+import { ApiFailure, messageOf, type Api } from "./api.ts";
+import { Contents } from "./Contents.tsx";
+import { openPdf, type PdfSource } from "./pdf.ts";
+import { Reader } from "./Reader.tsx";
+import { SelectionCard } from "./SelectionCard.tsx";
+import { recall, remember } from "./remember.ts";
+
+const POLL_MS = 2000;
+const MAX_MISSES = 10;
+
+/** One open book: the page on the left, the study panel on the right. */
+export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeave: () => void }) {
+  const [pdf, setPdf] = useState<PdfSource | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [sections, setSections] = useState<Section[] | null>(null);
+  const [sectionsProblem, setSectionsProblem] = useState<string | null>(null);
+  const [sectionsRound, setSectionsRound] = useState(0);
+  const [openId, setOpenId] = useState(() => recall(`section:${book.id}`));
+  const [showContents, setShowContents] = useState(openId === null);
+  const [target, setTarget] = useState(() => ({ page: Math.min(book.pageCount, Number(recall(`page:${book.id}`)) || 1) }));
+  const [page, setPage] = useState(target.page);
+  const [selection, setSelection] = useState<SelectionInput | null>(null);
+  const { progress, trouble, refresh } = useProgress(api, book.id);
+  const open = sections?.find((section) => section.id === openId) ?? null;
+
+  useEffect(() => {
+    let current = true;
+    let source: PdfSource | null = null;
+    openPdf(api.fileUrl(book.id)).then((opened) => {
+      if (!current) return void opened.close();
+      source = opened;
+      setPdf(opened);
+    }, () => { if (current) setProblem("打不开这本教材。如果移动过文件，请回到书架，从新位置重新导入一次，进度会保留。"); });
+    return () => {
+      current = false;
+      void source?.close();
+    };
+  }, [api, book.id]);
+
+  useEffect(() => {
+    let current = true;
+    api.sections(book.id).then((found) => {
+      if (!current) return;
+      setSections(found);
+      setSectionsProblem(null);
+    }, (error: unknown) => { if (current) setSectionsProblem(messageOf(error)); });
+    return () => { current = false; };
+  }, [api, book.id, sectionsRound]);
+
+  const loadBlocks = useCallback((n: number) => api.blocks(book.id, n, n), [api, book.id]);
+  const act = (work: Promise<unknown>) => void work.then(refresh, (error: unknown) => setProblem(messageOf(error)));
+
+  const openSection = (section: Section) => {
+    remember(`section:${book.id}`, section.id);
+    setOpenId(section.id);
+    setShowContents(false);
+    setTarget({ page: section.startPage });
+    act(api.openSection(section.id));
+  };
+  const select = (picked: SelectionInput | null) => {
+    setSelection(picked);
+    if (picked) setShowContents(false);
+  };
+  const onPageChange = (n: number) => {
+    remember(`page:${book.id}`, String(n));
+    setPage(n);
+  };
+
+  return (
+    <div className="workspace">
+      <header className="top">
+        <button type="button" onClick={onLeave}>书架</button>
+        <strong className="book-title">{book.title}</strong>
+        <ParseStatus progress={progress} trouble={trouble} onReconnect={refresh} onResume={() => act(api.resume(book.id))} />
+      </header>
+      {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
+      <Split left={pdf
+        ? <Reader book={book} pdf={pdf} progress={progress} selection={selection} target={target} loadBlocks={loadBlocks}
+            onSelect={select} onPageChange={onPageChange} onRetry={(n) => act(api.retryPage(book.id, n))} />
+        : <section className="reader"><p className="opening">{problem ? "" : "正在打开教材"}</p></section>}
+      right={
+        <section className="study" aria-label="学习">
+          <div className="study-bar">
+            <h2>{open?.title ?? "选一节开始"}</h2>
+            <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+          </div>
+          {showContents && !sections && (
+            <div className="study-body">{sectionsProblem
+              ? <p role="alert" className="problem">{sectionsProblem} <button type="button" onClick={() => setSectionsRound((n) => n + 1)}>重新读取目录</button></p>
+              : <p className="hint">正在读取目录</p>}</div>
+          )}
+          {showContents && sections
+            ? <Contents book={book} sections={sections} openId={openId} page={page} onOpen={openSection}
+                onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
+            : !showContents && <div className="study-body">{selection
+                ? <SelectionCard selection={selection} onClear={() => setSelection(null)} />
+                : <p className="hint">在左边选中一段文字、一个公式或一块区域，这里会显示 AI 将收到的内容。</p>}</div>}
+        </section>} />
+    </div>
+  );
+}
+
+function ParseStatus({ progress, trouble, onReconnect, onResume }: { progress: ParseProgress | null; trouble: string | null; onReconnect: () => void; onResume: () => void }) {
+  if (trouble) return <p className="parse problem" role="status">{trouble} <button type="button" onClick={onReconnect}>重新连接</button></p>;
+  if (!progress) return null;
+  const { done, failed, total, problem, failure } = progress;
+  if (problem) return <p className="parse problem" role="status">{problem} <button type="button" onClick={onResume}>继续解析</button></p>;
+  if (done === total) return null;
+  return (
+    <p className="parse" role="status">
+      {done + failed < total && <progress value={done + failed} max={total} aria-label="解析进度" />}
+      已解析 {done} / {total} 页{failed > 0 && <>，{failed} 页失败{failure && `（${failure}）`} <button type="button" onClick={onResume}>重新解析</button></>}
+    </p>
+  );
+}
+
+/** Asks for progress every two seconds until there is nothing left to parse, or an answer that asking again cannot change. */
+function useProgress(api: Api, bookId: string) {
+  const [progress, setProgress] = useState<ParseProgress | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let timer: number | undefined;
+    let current = true;
+    let misses = 0;
+    const ask = async () => {
+      let again: boolean;
+      try {
+        const now = await api.progress(bookId);
+        if (!current) return;
+        setProgress(now);
+        setTrouble(null);
+        misses = 0;
+        again = now.running || (!now.problem && now.done + now.failed < now.total);
+      } catch (error) {
+        if (!current) return;
+        setTrouble(messageOf(error));
+        again = error instanceof ApiFailure && error.retryable && ++misses < MAX_MISSES;   // WL may be restarting
+      }
+      if (current && again) timer = window.setTimeout(() => void ask(), POLL_MS);
+    };
+    void ask();
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [api, bookId, round]);
+  return { progress, trouble, refresh: useCallback(() => setRound((n) => n + 1), []) };
+}
+
+function Split({ left, right }: { left: ReactNode; right: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [share, setShare] = useState(() => Number(recall("split")) || 58);
+  const change = (value: number) => {
+    const next = Math.min(80, Math.max(25, value));
+    setShare(next);
+    remember("split", String(next));
+  };
+  const onMove = (event: PointerEvent) => {
+    if (!event.buttons || !root.current) return;
+    const box = root.current.getBoundingClientRect();
+    change(((event.clientX - box.left) / box.width) * 100);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "ArrowLeft") change(share - 2);
+    if (event.key === "ArrowRight") change(share + 2);
+  };
+  return (
+    <div className="split" ref={root} style={{ gridTemplateColumns: `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
+      {left}
+      <div className="divider" role="separator" aria-orientation="vertical" aria-label="调整两栏宽度" aria-valuenow={Math.round(share)} tabIndex={0}
+        onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={onMove} onKeyDown={onKey} />
+      {right}
+    </div>
+  );
+}

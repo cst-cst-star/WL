@@ -1,0 +1,65 @@
+import { z } from "zod";
+import { ApiError, Block, Book, ParseProgress, Section, type ManualSection } from "../shared/contracts.ts";
+
+/** A request the server refused or could not answer. `message` is ready to show. */
+export class ApiFailure extends Error {
+  readonly code: string;
+  readonly retryable: boolean;
+
+  constructor(code: string, message: string, retryable: boolean) {
+    super(message);
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+export const messageOf = (error: unknown) => error instanceof ApiFailure ? error.message : "页面出错了，请刷新后重试。";
+
+const TIMEOUT_MS = 30_000;
+const IMPORT_TIMEOUT_MS = 180_000;   // reads the whole file once, which can be hundreds of megabytes on a slow disk
+
+/** Only text that is not JSON counts as an answer in the wrong shape; a broken or stalled transfer is a network failure. */
+function notJson(error: unknown): null {
+  if (error instanceof SyntaxError) return null;
+  throw error;
+}
+
+async function call<T>(schema: z.ZodType<T>, method: string, url: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), timeoutMs);
+  try {
+    const response = await fetch(`/api${url}`, body === undefined ? { method, signal: limit.signal }
+      : { method, signal: limit.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const answer: unknown = response.status === 204 ? undefined : await response.json().catch(notJson);
+    if (!response.ok) {
+      const refused = ApiError.safeParse(answer);
+      if (refused.success) throw new ApiFailure(refused.data.error.code, refused.data.error.message, refused.data.error.retryable);
+    }
+    const parsed = schema.safeParse(answer);
+    if (response.ok && parsed.success) return parsed.data;
+    throw new ApiFailure("bad_answer", `WL 返回了意外的结果（${response.status}），请刷新页面。`, false);
+  } catch (error) {
+    if (error instanceof ApiFailure) throw error;
+    if (limit.signal.aborted) throw new ApiFailure("timeout", "WL 没有及时回应，请重试。", true);
+    throw new ApiFailure("offline", "连不上 WL。请确认运行 WL 的窗口还开着。", true);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const Nothing = z.undefined();
+
+export const api = {
+  listBooks: () => call(z.array(Book), "GET", "/books"),
+  importBook: (path: string) => call(Book, "POST", "/books", { path }, IMPORT_TIMEOUT_MS),
+  fileUrl: (bookId: string) => `/api/books/${bookId}/file`,
+  progress: (bookId: string) => call(ParseProgress, "GET", `/books/${bookId}/progress`),
+  resume: (bookId: string) => call(Nothing, "POST", `/books/${bookId}/resume`),
+  retryPage: (bookId: string, page: number) => call(Nothing, "POST", `/books/${bookId}/pages/${page}/retry`),
+  blocks: (bookId: string, first: number, last: number) => call(z.array(Block), "GET", `/books/${bookId}/blocks?first=${first}&last=${last}`),
+  sections: (bookId: string) => call(z.array(Section), "GET", `/books/${bookId}/sections`),
+  /** `base` is the list the change was made from. */
+  saveSections: (bookId: string, base: ManualSection[], sections: ManualSection[]) => call(z.array(Section), "PUT", `/books/${bookId}/sections`, { base, sections }),
+  openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
+};
+export type Api = typeof api;

@@ -5,12 +5,12 @@ from tools.judge.check import MAX_BLOCKS, check, fingerprint
 class FakeRunner:
     """Stands in for pyflakes and pytest: returns scripted (code, output) per command name."""
 
-    def __init__(self, lint=(0, ""), tests=(0, "5 passed"), frontend=None):
-        self.results = {"pyflakes": lint, "pytest": tests, **(frontend or {})}
+    def __init__(self, lint=(0, ""), tests=(0, "5 passed"), app=None):
+        self.results = {"pyflakes": lint, "pytest": tests, **(app or {})}
         self.commands = []
 
     def __call__(self, command, cwd):
-        # [python, "-m", <tool>, ...] or [npm, "--prefix", "frontend", "run", <script>]
+        # [python, "-m", <tool>, ...] or [npm, "--prefix", "app", "run", <script>]
         name = command[-1] if command[0] == "npm" else command[2]
         self.commands.append(name)
         return self.results.get(name, (0, ""))
@@ -236,45 +236,45 @@ def test_fingerprint_uses_full_blob_ids_not_abbreviated_ones(tmp_path, monkeypat
     assert blob in hashed  # the full 40-hex id of the working-tree bytes
 
 
-# Frontend gate: typecheck, lint, vitest, run only when frontend/ changed since its last pass.
+# App gate: typecheck, lint, vitest, run only when app/ changed since its last pass.
 
-FRONTEND = ["typecheck", "lint", "test"]
+APP = ["typecheck", "lint", "test"]
 
 
-def frontend_repo(tmp_path):
-    repo = make_repo(tmp_path / "repo", {"README.md": "hello\n", "app.py": "x = 1\n", "frontend/package.json": "{}\n", "frontend/src/a.ts": "1\n"})
-    (repo / "frontend" / "node_modules").mkdir()  # ignored by the real .gitignore; untracked here, outside the scope
-    (repo / ".gitignore").write_text("frontend/node_modules/\n")
+def app_repo(tmp_path):
+    repo = make_repo(tmp_path / "repo", {"README.md": "hello\n", "app.py": "x = 1\n", "app/package.json": "{}\n", "app/src/a.ts": "1\n"})
+    (repo / "app" / "node_modules").mkdir()  # ignored by the real .gitignore; untracked here, outside the scope
+    (repo / ".gitignore").write_text("app/node_modules/\n")
     return repo
 
 
-def test_repo_without_frontend_runs_python_checks_only(tmp_path):
+def test_repo_without_app_runs_python_checks_only(tmp_path):
     repo = make_repo(tmp_path / "repo")
     runner = FakeRunner()
     assert check(repo, hook(), runner) is None
     assert runner.commands == ["pyflakes", "pytest"]
 
 
-def test_frontend_checks_follow_the_python_checks(tmp_path):
-    repo = frontend_repo(tmp_path)
+def test_app_checks_follow_the_python_checks(tmp_path):
+    repo = app_repo(tmp_path)
     runner = FakeRunner()
     assert check(repo, hook(), runner) is None
-    assert runner.commands == ["pyflakes", "pytest", *FRONTEND]
+    assert runner.commands == ["pyflakes", "pytest", *APP]
 
 
-def test_python_only_edit_after_a_pass_skips_the_frontend(tmp_path):
-    repo = frontend_repo(tmp_path)
+def test_python_only_edit_after_a_pass_skips_the_app(tmp_path):
+    repo = app_repo(tmp_path)
     runner = FakeRunner()
     check(repo, hook(), runner)
     write(repo, "app.py", "x = 2\n")
     check(repo, hook(), runner)
-    assert runner.commands == ["pyflakes", "pytest", *FRONTEND, "pyflakes", "pytest"]
+    assert runner.commands == ["pyflakes", "pytest", *APP, "pyflakes", "pytest"]
 
 
-def test_committing_python_changes_does_not_rerun_the_frontend(tmp_path):
+def test_committing_python_changes_does_not_rerun_the_app(tmp_path):
     from tests.judge_fakes import git
 
-    repo = frontend_repo(tmp_path)
+    repo = app_repo(tmp_path)
     runner = FakeRunner()
     check(repo, hook(), runner)
     write(repo, "app.py", "x = 1\n")
@@ -284,49 +284,49 @@ def test_committing_python_changes_does_not_rerun_the_frontend(tmp_path):
     assert runner.commands.count("typecheck") == 1
 
 
-def test_frontend_edit_reruns_the_frontend_checks(tmp_path):
-    repo = frontend_repo(tmp_path)
+def test_app_edit_reruns_the_app_checks(tmp_path):
+    repo = app_repo(tmp_path)
     runner = FakeRunner()
     check(repo, hook(), runner)
-    write(repo, "frontend/src/a.ts", "2\n")
+    write(repo, "app/src/a.ts", "2\n")
     check(repo, hook(), runner)
     assert runner.commands.count("typecheck") == 2
 
 
-def test_untracked_frontend_file_reruns_the_frontend_checks(tmp_path):
-    repo = frontend_repo(tmp_path)
+def test_untracked_app_file_reruns_the_app_checks(tmp_path):
+    repo = app_repo(tmp_path)
     runner = FakeRunner()
     check(repo, hook(), runner)
-    write(repo, "frontend/src/new.ts", "3\n")
+    write(repo, "app/src/new.ts", "3\n")
     check(repo, hook(), runner)
     assert runner.commands.count("test") == 2
 
 
-def test_frontend_failure_blocks_with_its_script_name(tmp_path):
-    repo = frontend_repo(tmp_path)
-    runner = FakeRunner(frontend={"typecheck": (2, "a.ts(1,1): error TS2322")})
+def test_app_failure_blocks_with_its_script_name(tmp_path):
+    repo = app_repo(tmp_path)
+    runner = FakeRunner(app={"typecheck": (2, "a.ts(1,1): error TS2322")})
     result = check(repo, hook(), runner)
     assert result["decision"] == "block"
-    assert "frontend typecheck failed" in result["reason"] and "TS2322" in result["reason"]
+    assert "app typecheck failed" in result["reason"] and "TS2322" in result["reason"]
     assert runner.commands == ["pyflakes", "pytest", "typecheck"]
 
 
-def test_after_a_frontend_failure_only_the_frontend_reruns(tmp_path):
-    repo = frontend_repo(tmp_path)
-    check(repo, hook(), FakeRunner(frontend={"test": (1, "1 failed")}))
+def test_after_an_app_failure_only_the_app_reruns(tmp_path):
+    repo = app_repo(tmp_path)
+    check(repo, hook(), FakeRunner(app={"test": (1, "1 failed")}))
     runner = FakeRunner()
     assert check(repo, hook(), runner) is None
-    assert runner.commands == FRONTEND
+    assert runner.commands == APP
 
 
-def test_missing_frontend_toolchain_says_so_without_blocking(tmp_path):
-    repo = frontend_repo(tmp_path)
-    (repo / "frontend" / "node_modules").rmdir()
+def test_missing_app_toolchain_says_so_without_blocking(tmp_path):
+    repo = app_repo(tmp_path)
+    (repo / "app" / "node_modules").rmdir()
     runner = FakeRunner()
     result = check(repo, hook(), runner)
-    assert "decision" not in result and "npm --prefix frontend ci" in result["systemMessage"]
+    assert "decision" not in result and "npm --prefix app ci" in result["systemMessage"]
     assert runner.commands == ["pyflakes", "pytest"]
-    assert "npm --prefix frontend ci" in check(repo, hook(), runner)["systemMessage"]  # not recorded as a pass
+    assert "npm --prefix app ci" in check(repo, hook(), runner)["systemMessage"]  # not recorded as a pass
 
 
 def test_pass_resets_the_cap_to_a_full_allowance(tmp_path):

@@ -1,0 +1,68 @@
+/** Data that crosses a boundary: database rows, HTTP bodies, parser output. Pages are 1-based PDF pages everywhere. */
+import { z } from "zod";
+
+const Page = z.number().int().min(1);
+
+export const OutlineItem = z.object({ title: z.string(), level: z.number().int().min(1), page: z.number().int() });
+export type OutlineItem = z.infer<typeof OutlineItem>;
+
+export const BookKind = z.enum(["scanned", "text"]);
+export type BookKind = z.infer<typeof BookKind>;
+
+export const Book = z.object({
+  id: z.string(), title: z.string(), path: z.string(), sha256: z.string(), pageCount: Page, kind: BookKind,
+});
+export type Book = z.infer<typeof Book>;
+
+export const Section = z.object({
+  id: z.string(), bookId: z.string(), title: z.string(), level: z.number().int().min(1), order: z.number().int().min(0),
+  startPage: Page, endPage: Page, source: z.enum(["outline", "manual"]),
+});
+export type Section = z.infer<typeof Section>;
+
+/** A section typed in by the user. `id` is present when an existing one is being edited. */
+export const ManualSection = z.object({
+  id: z.string().optional(), title: z.string(), startPage: z.number().int(), endPage: z.number().int(),
+});
+export type ManualSection = z.infer<typeof ManualSection>;
+
+const Unit = z.number().min(0).max(1);
+/** Left, top, right, bottom as fractions of the page. */
+export const BBox = z.tuple([Unit, Unit, Unit, Unit]);
+export type BBox = z.infer<typeof BBox>;
+
+export type PositionedLine = { text: string; bbox: BBox };
+
+export const BlockType = z.enum(["title", "text", "equation", "table", "figure", "margin"]);
+export type BlockType = z.infer<typeof BlockType>;
+
+/** One paragraph, formula, table or figure of a page. `margin` is a running header, footer or page number. */
+export const Block = z.object({
+  id: z.string(), bookId: z.string(), page: Page, order: z.number().int().min(0), type: BlockType, bbox: BBox,
+  text: z.string(), parser: z.string(),
+});
+export type Block = z.infer<typeof Block>;
+/** A block as a parser returns it; the program gives it its id when it is stored. */
+export type ParsedBlock = Omit<Block, "id" | "bookId">;
+
+export const PageStatus = z.enum(["pending", "running", "done", "failed"]);
+export type PageStatus = z.infer<typeof PageStatus>;
+
+/**
+ * `pages[0]` is page 1. `problem` says, in Chinese, why the book is not being parsed until the user acts; `failure` is
+ * the reason of the first failed page.
+ */
+export const ParseProgress = z.object({
+  done: z.number(), failed: z.number(), total: z.number(), running: z.boolean(), problem: z.string().nullable(), failure: z.string().nullable(),
+  pages: z.array(PageStatus),
+});
+export type ParseProgress = z.infer<typeof ParseProgress>;
+
+export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string(), retryable: z.boolean() }) });
+export type ApiError = z.infer<typeof ApiError>;
+
+/** What the user picked on a page. `image` is a PNG data URL, sent when the text alone would lose something. */
+export const SelectionInput = z.object({
+  page: Page, bbox: BBox, blockIds: z.array(z.string()), text: z.string(), image: z.string().startsWith("data:image/png;base64,").nullable(),
+});
+export type SelectionInput = z.infer<typeof SelectionInput>;

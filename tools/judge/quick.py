@@ -1,6 +1,6 @@
 """`quick`: a PostToolUse hook that lints the one file Claude just edited (see docs/development.md).
 
-pyflakes for a .py file (~0.2 s), eslint for a .ts/.tsx file under frontend/ (~3 s). A finding is shown to
+pyflakes for a .py file (~0.2 s), eslint for a .ts/.tsx file under app/ (~3 s). A finding is shown to
 Claude right after the edit instead of at the end of the turn, where the Stop hook (`check`) still runs the
 full gate. Every check is appended to .git/judge/quick-log.jsonl so its value can be judged on data: how
 often it caught something, and what it cost. Other files, and files outside the repository, are ignored.
@@ -15,8 +15,8 @@ from typing import Any
 from .check import TAIL_LINES, Runner, run_command
 from .git import git_dir
 
-FRONTEND = "frontend"
-FRONTEND_SUFFIXES = (".ts", ".tsx")
+APP = "app"
+APP_SUFFIXES = (".ts", ".tsx")
 
 
 def _target(repo: Path, hook_input: dict[str, Any]) -> str | None:
@@ -36,11 +36,11 @@ def _plan(repo: Path, relative: str) -> tuple[str, list[str], Path] | None:
     """(tool name, command, working directory) for this file, or None if no quick check applies."""
     if relative.endswith(".py"):
         return "pyflakes", [sys.executable, "-m", "pyflakes", relative], repo
-    if relative.startswith(f"{FRONTEND}/") and relative.endswith(FRONTEND_SUFFIXES):
-        eslint = repo / FRONTEND / "node_modules" / ".bin" / "eslint"
+    if relative.startswith(f"{APP}/") and relative.endswith(APP_SUFFIXES):
+        eslint = repo / APP / "node_modules" / ".bin" / "eslint"
         if not eslint.parent.is_dir():
             return None  # no toolchain: the Stop hook says so; an edit hook stays quiet
-        return "eslint", [str(eslint), relative.removeprefix(f"{FRONTEND}/")], repo / FRONTEND
+        return "eslint", [str(eslint), relative.removeprefix(f"{APP}/")], repo / APP
     return None
 
 
