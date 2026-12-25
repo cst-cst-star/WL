@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "build": "vite build",
-    "start": "node server/main.ts",
+    "start": "vite build && node server/main.ts",
     "dev": "vite"
   },
   "dependencies": {

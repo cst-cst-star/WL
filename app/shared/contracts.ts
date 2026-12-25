@@ -53,3 +53,6 @@ export const ParseProgress = z.object({
   done: z.number(), failed: z.number(), total: z.number(), running: z.boolean(), problem: z.string().nullable(), pages: z.array(PageStatus),
 });
 export type ParseProgress = z.infer<typeof ParseProgress>;
+
+export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string(), retryable: z.boolean() }) });
+export type ApiError = z.infer<typeof ApiError>;

@@ -1,0 +1,48 @@
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import { routePath } from "hono/route";
+import { WlError } from "../errors.ts";
+import type { LibraryStore } from "../library/store.ts";
+import type { Log } from "../log.ts";
+import type { ParseQueue } from "../parsing/queue.ts";
+import { bookRoutes } from "./books.ts";
+import { errorResponse } from "./respond.ts";
+
+export const PORT = 4870;
+const HOST = `127.0.0.1:${PORT}`;
+
+// Scripts only from WL itself: the page shows text written by a model and taken from books. PDF.js needs WebAssembly.
+const CONTENT_POLICY = [
+  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+  "font-src 'self' data:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
+
+export type Deps = { library: LibraryStore; queue: ParseQueue; log: Log; webDir: string };
+
+export function createApp(deps: Deps): Hono {
+  const app = new Hono();
+
+  // Another website open in the same browser must not reach the books or the signed-in account through this server.
+  app.use(async (c, next) => {
+    const origin = c.req.header("origin");
+    if (c.req.header("host") !== HOST || (origin !== undefined && origin !== `http://${HOST}`)) {
+      throw new WlError("logic", "forbidden", `只接受本机页面的请求。请在浏览器打开 http://${HOST}`);
+    }
+    await next();
+    c.header("content-security-policy", CONTENT_POLICY);
+    c.header("x-content-type-options", "nosniff");
+  });
+
+  app.route("/api", bookRoutes(deps));
+  app.all("/api/*", () => { throw new WlError("data", "not_found", "没有这个接口。"); });
+  app.use(serveStatic({ root: deps.webDir }));
+  app.notFound((c) => c.text("没有这个页面。", 404));
+
+  app.onError((error, c) => {
+    if (error instanceof WlError) return errorResponse(c, error);
+    // The path pattern, not the address: addresses can hold values the user typed.
+    deps.log("unexpected_error", { method: c.req.method, path: routePath(c), name: error.name, detail: error.stack ?? error.message });
+    return errorResponse(c, new WlError("logic", "internal", "程序内部错误，详情见运行 WL 的窗口。"));
+  });
+  return app;
+}
