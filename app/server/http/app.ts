@@ -22,7 +22,12 @@ const CONTENT_POLICY = [
 
 export type Deps = { library: LibraryStore; queue: ParseQueue; log: Log; webDir: string };
 
-const framesOf = (error: Error) => (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line)).slice(0, 8).join("\n");
+/** The stack without the message it starts with. If the message cannot be cut out for certain, nothing is kept. */
+function framesOf({ stack = "", message }: Error): string {
+  const start = stack.indexOf(message);
+  if (start < 0) return "";
+  return stack.slice(start + message.length).split("\n").filter((line) => /^\s+at /.test(line)).slice(0, 8).join("\n");
+}
 
 export function createApp(deps: Deps): Hono {
   const app = new Hono();

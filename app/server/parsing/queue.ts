@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { Block, PageStatus, type Book, type ParsedBlock, type ParseProgress } from "../../shared/contracts.ts";
-import { transaction } from "../db.ts";
+import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import type { Log } from "../log.ts";
@@ -113,8 +113,8 @@ export class ParseQueue {
         await this.#run(batch, signal);
       } catch (error) {
         // Only the database can fail here. Pausing the book keeps a broken disk from causing an endless loop.
-        this.#problems.set(batch.book.id, storeError(error).message);
-        this.#log("parse_store_failed", { book: batch.book.id });
+        this.#problems.set(batch.book.id, "数据保存不了，请检查磁盘空间，再点“继续解析”。");
+        this.#log("parse_store_failed", { book: batch.book.id, code: error instanceof Error ? codeOf(error) : "unknown" });
       } finally {
         this.#running = null;
       }
@@ -203,17 +203,12 @@ export class ParseQueue {
 
   #store(book: Book, first: number, last: number, blocks: ParsedBlock[]): void {
     checkBlocks(blocks, first, last);
-    const save = () => transaction(this.#db, () => {
+    saving(() => transaction(this.#db, () => {
       this.#db.prepare("DELETE FROM blocks WHERE book_id = ? AND page BETWEEN ? AND ?").run(book.id, first, last);
       const insert = this.#db.prepare("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       for (const b of blocks) insert.run(randomUUID(), book.id, b.page, b.order, b.type, JSON.stringify(b.bbox), b.text, b.parser);
       this.#mark({ book, first, last }, "done");
-    });
-    try {
-      save();
-    } catch (error) {
-      throw storeError(error);
-    }
+    }));
   }
 }
 
@@ -224,10 +219,6 @@ function checkBlocks(blocks: ParsedBlock[], first: number, last: number): void {
     && places.size === blocks.length && blocks.every((block) => block.page >= first && block.page <= last);
   if (!valid) throw new WlError("model", "parser_output", "解析结果的内容不完整或位置不对。");
 }
-
-/** The parsing went well, so parsing again would not help: the user has to make room or free the database. */
-const storeError = (cause: unknown) =>
-  new WlError("resource", "store_failed", "解析结果保存不了，请检查磁盘空间，再点“继续解析”。", { cause });
 
 const messageOf = (error: unknown) => error instanceof WlError ? error.message : "程序内部错误。";
 const codeOf = (error: Error) => error instanceof WlError ? error.code : error.name;

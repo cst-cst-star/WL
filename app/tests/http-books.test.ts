@@ -147,7 +147,7 @@ test("page numbers in a link must be numbers", async () => {
 
 test("an unexpected failure shows no details and is logged", async () => {
   const { get, library, logged } = setup();
-  library.listBooks = () => { throw new TypeError("secret detail at /home/me"); };
+  library.listBooks = () => { throw new TypeError("secret detail at /home/me\n    at request with token=secret (file.ts:1:1)"); };
   const response = await get("/api/books");
   expect(response.status).toBe(500);
   const body = await response.text();
@@ -155,7 +155,7 @@ test("an unexpected failure shows no details and is logged", async () => {
   expect(body).not.toMatch(/secret|\/home|TypeError/);
   expect(logged.join()).toContain("TypeError");
   expect(logged.join()).toContain("http-books.test.ts");   // where it happened
-  expect(logged.join()).not.toMatch(/secret detail/);
+  expect(logged.join()).not.toMatch(/secret/);
 });
 
 test("the files PDF.js needs are served, and nothing else from its package", async () => {

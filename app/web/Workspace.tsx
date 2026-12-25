@@ -8,6 +8,7 @@ import { SelectionCard } from "./SelectionCard.tsx";
 import { recall, remember } from "./remember.ts";
 
 const POLL_MS = 2000;
+const MAX_MISSES = 10;
 
 /** One open book: the page on the left, the study panel on the right. */
 export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeave: () => void }) {
@@ -72,7 +73,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
       <header className="top">
         <button type="button" onClick={onLeave}>书架</button>
         <strong className="book-title">{book.title}</strong>
-        <ParseStatus progress={progress} trouble={trouble} onResume={() => act(api.resume(book.id))} />
+        <ParseStatus progress={progress} trouble={trouble} onReconnect={refresh} onResume={() => act(api.resume(book.id))} />
       </header>
       {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
       <Split left={pdf
@@ -101,8 +102,8 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   );
 }
 
-function ParseStatus({ progress, trouble, onResume }: { progress: ParseProgress | null; trouble: string | null; onResume: () => void }) {
-  if (trouble) return <p className="parse problem" role="status">{trouble}</p>;
+function ParseStatus({ progress, trouble, onReconnect, onResume }: { progress: ParseProgress | null; trouble: string | null; onReconnect: () => void; onResume: () => void }) {
+  if (trouble) return <p className="parse problem" role="status">{trouble} <button type="button" onClick={onReconnect}>重新连接</button></p>;
   if (!progress) return null;
   const { done, failed, total, problem, failure } = progress;
   if (problem) return <p className="parse problem" role="status">{problem} <button type="button" onClick={onResume}>继续解析</button></p>;
@@ -123,6 +124,7 @@ function useProgress(api: Api, bookId: string) {
   useEffect(() => {
     let timer: number | undefined;
     let current = true;
+    let misses = 0;
     const ask = async () => {
       let again: boolean;
       try {
@@ -130,11 +132,12 @@ function useProgress(api: Api, bookId: string) {
         if (!current) return;
         setProgress(now);
         setTrouble(null);
+        misses = 0;
         again = now.running || (!now.problem && now.done + now.failed < now.total);
       } catch (error) {
         if (!current) return;
         setTrouble(messageOf(error));
-        again = error instanceof ApiFailure && error.retryable;   // WL may be restarting
+        again = error instanceof ApiFailure && error.retryable && ++misses < MAX_MISSES;   // WL may be restarting
       }
       if (current && again) timer = window.setTimeout(() => void ask(), POLL_MS);
     };

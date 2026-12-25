@@ -51,9 +51,17 @@ test.each([
   expect(leftovers()).toEqual([]);
 });
 
-test("any other failure shows MinerU's last line", async () => {
-  const { parse, book } = setup("ValueError: something odd");
-  await expect(parse(book, 1, 1, never)).rejects.toMatchObject({ code: "mineru_failed", message: expect.stringContaining("something odd") as string });
+test("any other failure tells how to see the reason, and shows none of MinerU's own output", async () => {
+  const { parse, book } = setup("ValueError: token=abc123 https://host/model?key=abc123");
+  const error = await parse(book, 3, 4, never).then(() => null, (e: unknown) => e as Error);
+  expect(error).toMatchObject({ code: "mineru_failed" });
+  expect(error?.message).toContain(`parse "${book.path}" -p 3-4`);
+  expect(error?.message).not.toMatch(/abc123|ValueError/);
+});
+
+test("mentioning models earlier in the output does not blame them for a later failure", async () => {
+  const { parse, book } = setup("model weights loaded from huggingface cache\nValueError: malformed page");
+  await expect(parse(book, 1, 1, never)).rejects.toMatchObject({ code: "mineru_failed" });
 });
 
 test.each(["silent", "bad-json"])("success without usable output is a failure: %s", async (mode) => {
@@ -100,13 +108,6 @@ test("a book whose file is missing or changed is reported before MinerU starts",
   const gone = new WlError("resource", "book_file_missing", "找不到");
   await expect(pageParser(mineru, () => Promise.reject(gone))(book, 1, 1, never)).rejects.toBe(gone);
   expect(mineru).not.toHaveBeenCalled();
-});
-
-test("links in MinerU's output are not shown, as they can carry access keys", async () => {
-  const { parse, book } = setup("ValueError: bad reply from https://host/model?X-Signature=abc123 today");
-  const error = await parse(book, 1, 1, never).then(() => null, (e: unknown) => e as Error);
-  expect(error?.message).toContain("bad reply");
-  expect(error?.message).not.toMatch(/https|abc123/);
 });
 
 test.each(["OSError: We couldn't connect to 'https://huggingface.co' to load the files", "FileNotFoundError: model weights not found"])(

@@ -92,3 +92,17 @@ test("progress keeps asking through a short interruption", async () => {
   await screen.findByText(/已解析 1 \/ 3 页/);
   vi.useRealTimers();
 });
+
+test("when WL stays unreachable, progress stops asking and offers to connect again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const progress = vi.fn<Api["progress"]>().mockRejectedValue(new ApiFailure("offline", "连不上 WL。", true));
+  setup({}, { progress });
+  await vi.advanceTimersByTimeAsync(120_000);
+  const asked = progress.mock.calls.length;
+  expect(asked).toBeLessThanOrEqual(10);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(progress).toHaveBeenCalledTimes(asked);
+  fireEvent.click(screen.getByRole("button", { name: "重新连接" }));
+  expect(progress).toHaveBeenCalledTimes(asked + 1);
+  vi.useRealTimers();
+});

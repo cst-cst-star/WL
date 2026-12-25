@@ -18,13 +18,19 @@ export const messageOf = (error: unknown) => error instanceof ApiFailure ? error
 const TIMEOUT_MS = 30_000;
 const IMPORT_TIMEOUT_MS = 180_000;   // reads the whole file once, which can be hundreds of megabytes on a slow disk
 
+/** Only text that is not JSON counts as an answer in the wrong shape; a broken or stalled transfer is a network failure. */
+function notJson(error: unknown): null {
+  if (error instanceof SyntaxError) return null;
+  throw error;
+}
+
 async function call<T>(schema: z.ZodType<T>, method: string, url: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), timeoutMs);
   try {
     const response = await fetch(`/api${url}`, body === undefined ? { method, signal: limit.signal }
       : { method, signal: limit.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const answer: unknown = response.status === 204 ? undefined : await response.json().catch(() => null);
+    const answer: unknown = response.status === 204 ? undefined : await response.json().catch(notJson);
     if (!response.ok) {
       const refused = ApiError.safeParse(answer);
       if (refused.success) throw new ApiFailure(refused.data.error.code, refused.data.error.message, refused.data.error.retryable);

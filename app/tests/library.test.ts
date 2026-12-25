@@ -198,11 +198,32 @@ test("a file that was only touched, not changed, is still the book", async () =>
 test("a database from the first trial version is upgraded with its content", async () => {
   const { dir, db, store } = library();
   const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(1))));
-  db.exec("ALTER TABLE books DROP COLUMN size; ALTER TABLE books DROP COLUMN mtime_ms; ALTER TABLE pages DROP COLUMN error; PRAGMA user_version = 1");
+  db.exec("ALTER TABLE books DROP COLUMN stamp; ALTER TABLE pages DROP COLUMN error; PRAGMA user_version = 1");
   db.close();
   const again = openDb(path.join(dir, "wl.db"));
   const upgraded = new LibraryStore(again);
   expect(await upgraded.bookFile(book.id)).toBe(book.path);
   expect(upgraded.listBooks()).toEqual([book]);
   again.close();
+});
+
+test("another edition is noticed even with the same length and modification time", async () => {
+  const { dir, store } = library();
+  const time = new Date(1_700_000_000_000);
+  const file = writeFile(dir, "a.pdf", makePdf([{ lines: ["edition one"] }]));
+  fs.utimesSync(file, time, time);
+  const old = await store.importBook(file);
+  writeFile(dir, "a.pdf", makePdf([{ lines: ["edition two"] }]));
+  fs.utimesSync(file, time, time);
+  await store.importBook(file);
+  await expect(store.bookFile(old.id)).rejects.toMatchObject({ code: "book_file_changed" });
+});
+
+test("a full disk while checking a book's file is a storage problem, not a parsing one", async () => {
+  const { dir, db, store } = library();
+  const file = writeFile(dir, "a.pdf", makePdf(prose(1)));
+  const book = await store.importBook(file);
+  fs.utimesSync(file, new Date(0), new Date(0));
+  db.exec("CREATE TRIGGER full BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  await expect(store.bookFile(book.id)).rejects.toMatchObject({ category: "resource", code: "store_failed", retryable: false });
 });

@@ -26,7 +26,8 @@ export function mineruParser(options: Options): PageParser {
     try {
       const output = path.join(dir, "result.json");
       const args = [...options.prefixArgs ?? [], "parse", book.path, "-o", output, "-p", `${first}-${last}`, "--tier", "standard", "-f", "middle_json"];
-      await run(options.command, args, options.env ?? process.env, timeoutMs(last - first + 1), signal);
+      await run(options.command, args, options.env ?? process.env, timeoutMs(last - first + 1), signal,
+        `${/\s/.test(options.command) ? `& "${options.command}"` : options.command} parse "${book.path}" -p ${first}-${last} --tier standard -f middle_json -o test.json`);
       return await readResult(output, first, last);
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -53,7 +54,7 @@ async function readResult(file: string, first: number, last: number): Promise<Pa
   return convertMineru(raw, { first, last });
 }
 
-function run(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal): Promise<void> {
+function run(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal, retryCommand: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       // Without UTF-8 mode, Python on a Chinese Windows can fail while printing.
@@ -81,24 +82,27 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs:
     child.on("error", (cause: NodeJS.ErrnoException) => finish(ended ?? (cause.code === "ENOENT"
       ? new WlError("resource", "mineru_missing", `没有找到 MinerU（${command}）。安装后，把它的完整路径填进环境变量 WL_MINERU，再重启 WL。`, { cause })
       : new WlError("resource", "mineru_start", `MinerU 启动不了：${cause.code ?? cause.message}`, { cause }))));
-    child.on("close", (code) => finish(ended ?? (code === 0 ? null : failure(code, output))));
+    child.on("close", (code) => finish(ended ?? (code === 0 ? null : failure(code, output, retryCommand))));
   });
 }
 
-function failure(code: number | null, output: string): WlError {
+function failure(code: number | null, output: string, command: string): WlError {
   if (/No space left|not enough space|磁盘空间不足/i.test(output)) {
     return new WlError("resource", "disk_full", "磁盘空间不足，MinerU 无法继续。请清理磁盘后点“继续解析”。");
   }
   if (/out of memory|OutOfMemory/i.test(output)) {
     return new WlError("resource", "mineru_oom", "显存或内存不足。", { retryable: true });
   }
-  if (/huggingface|modelscope|model\b.*\bnot (?:found|exist)|weights/i.test(output)) {
+  // Only the last line says what went wrong; earlier ones may mention models that loaded well.
+  if (blamesModels(output.trim().split(/\r?\n/).at(-1) ?? "")) {
     return new WlError("resource", "mineru_models", "MinerU 的模型没有下载好。请先在命令行里用 MinerU 单独解析一次这本书的一页，成功后再点“继续解析”。");
   }
-  // Links are left out: a download link can carry an access key.
-  const lastLine = output.trim().split(/\r?\n/).at(-1)?.replace(/\w+:\/\/\S+/g, "[网址]").slice(0, 300) || "没有输出";
-  return new WlError("model", "mineru_failed", `MinerU 出错（退出码 ${code ?? "无"}）：${lastLine}`);
+  // MinerU's own words are not shown or stored: they can hold download links with keys. The command shows them.
+  return new WlError("model", "mineru_failed", `MinerU 出错（退出码 ${code ?? "无"}）。想看原因，请在命令行运行：${command}`);
 }
+
+const blamesModels = (line: string) =>
+  /huggingface|modelscope/i.test(line) || /\b(?:models?|weights?)\b.*(?:not found|missing|not exist)|no such file.*\bmodels?\b/i.test(line);
 
 /** MinerU starts helpers of its own, so the whole process tree has to go. */
 function killTree(child: ChildProcess): void {

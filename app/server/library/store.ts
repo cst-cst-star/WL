@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { Book, Section, type ManualSection } from "../../shared/contracts.ts";
 import { inspectPdf } from "../adapters/pdf.ts";
-import { transaction } from "../db.ts";
+import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 import { checkManualSections, sectionsFromOutline } from "./sections.ts";
 
@@ -28,18 +28,20 @@ export class LibraryStore {
     const sha256 = await hashFile(file);
     const known = this.#db.prepare("SELECT id FROM books WHERE sha256 = ?").get(sha256);
     if (known) {
-      this.#db.prepare("UPDATE books SET path = ?, size = ?, mtime_ms = ? WHERE sha256 = ?").run(file, stat.size, stat.mtimeMs, sha256);
+      this.#db.prepare("UPDATE books SET path = ?, stamp = ? WHERE sha256 = ?").run(file, stampOf(stat), sha256);
       return this.getBook(String(known.id));
     }
 
+    // Another book read from this path has lost its file to this one.
+    this.#db.prepare("UPDATE books SET stamp = NULL WHERE path = ?").run(file);
     const { pageCount, kind, outline } = await inspectPdf(file);
     return transaction(this.#db, () => {
       // Another import of the same file may have finished while this one was being read.
       const existing = this.#db.prepare("SELECT id FROM books WHERE sha256 = ?").get(sha256);
       if (existing) return this.getBook(String(existing.id));
       const id = randomUUID();
-      this.#db.prepare("INSERT INTO books (id, title, path, sha256, page_count, kind, added_at, size, mtime_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(id, path.basename(file, path.extname(file)), file, sha256, pageCount, kind, new Date().toISOString(), stat.size, stat.mtimeMs);
+      this.#db.prepare("INSERT INTO books (id, title, path, sha256, page_count, kind, added_at, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(id, path.basename(file, path.extname(file)), file, sha256, pageCount, kind, new Date().toISOString(), stampOf(stat));
       const addPage = this.#db.prepare("INSERT INTO pages (book_id, page) VALUES (?, ?)");
       for (let page = 1; page <= pageCount; page++) addPage.run(id, page);
       for (const section of sectionsFromOutline(outline, pageCount)) this.#insert({ ...section, id: randomUUID(), bookId: id });
@@ -67,12 +69,12 @@ export class LibraryStore {
     if (!stat?.isFile()) {
       throw new WlError("resource", "book_file_missing", `找不到教材文件：${file}。如果移动过它，请从新位置重新导入一次，进度会保留。`);
     }
-    const seen = this.#db.prepare("SELECT size, mtime_ms FROM books WHERE id = ?").get(id);
-    if (seen?.size === stat.size && seen.mtime_ms === stat.mtimeMs) return file;
+    const seen = this.#db.prepare("SELECT stamp FROM books WHERE id = ?").get(id);
+    if (seen?.stamp === stampOf(stat)) return file;
     if (await hashFile(file) !== sha256) {
       throw new WlError("resource", "book_file_changed", `这个位置的文件已经换成了另一个版本：${file}。请把原来的文件放回去；要读新版本，请重新导入，它会成为另一本书。`);
     }
-    this.#db.prepare("UPDATE books SET size = ?, mtime_ms = ? WHERE id = ?").run(stat.size, stat.mtimeMs, id);
+    saving(() => this.#db.prepare("UPDATE books SET stamp = ? WHERE id = ?").run(stampOf(stat), id));
     return file;
   }
 
@@ -117,6 +119,9 @@ export class LibraryStore {
       .run(s.id, s.bookId, s.title, s.level, s.order, s.startPage, s.endPage, s.source);
   }
 }
+
+/** The change time and file number also differ after a replacement that kept the size and the date. */
+const stampOf = (stat: fs.Stats) => [stat.size, stat.mtimeMs, stat.ctimeMs, stat.ino].join("/");
 
 const fingerprint = (sections: ManualSection[]) => JSON.stringify(sections.map((s) => [s.id, s.title, s.startPage, s.endPage]));
 

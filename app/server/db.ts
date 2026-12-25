@@ -23,10 +23,13 @@ const MIGRATIONS = [
      bbox TEXT NOT NULL, text TEXT NOT NULL, parser TEXT NOT NULL,
      UNIQUE (book_id, page, ord), FOREIGN KEY (book_id, page) REFERENCES pages(book_id, page)
    ) STRICT;`,
-  // size and mtime_ms tell cheaply whether a book's file may have been replaced; NULL means not recorded yet.
   `ALTER TABLE books ADD COLUMN size INTEGER;
    ALTER TABLE books ADD COLUMN mtime_ms REAL;
    ALTER TABLE pages ADD COLUMN error TEXT;`,
+  // One value that changes whenever the file is replaced or rewritten, even with its old size and date.
+  `ALTER TABLE books DROP COLUMN size;
+   ALTER TABLE books DROP COLUMN mtime_ms;
+   ALTER TABLE books ADD COLUMN stamp TEXT;`,
 ];
 
 export function openDb(file: string): DatabaseSync {
@@ -65,5 +68,15 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
+  }
+}
+
+/** Runs a write and reports its failure as something only the user can fix, so that nobody retries the work before it. */
+export function saving<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (cause) {
+    if (cause instanceof WlError) throw cause;
+    throw new WlError("resource", "store_failed", "数据保存不了，请检查磁盘空间，再点“继续解析”。", { cause });
   }
 }
