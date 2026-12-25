@@ -29,7 +29,7 @@ export function threadRoutes({ study }: { study: StudyService }): Hono {
     })
     .post("/messages/:id/retry", (c) => {
       study.retry(c.req.param("id"));
-      return c.body(null, 202);
+      return c.body(null, 204);
     })
     .get("/selections/:id/image", (c) => c.body(new Uint8Array(study.selectionImage(c.req.param("id"))), 200, {
       "content-type": "image/png", "cache-control": "private, max-age=31536000, immutable",

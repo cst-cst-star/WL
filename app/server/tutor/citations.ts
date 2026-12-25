@@ -1,8 +1,8 @@
 import type { Block, Citation } from "../../shared/contracts.ts";
 
 const LIST = String.raw`\[\s*b\d+(?:\s*[,，、]\s*b\d+)*\s*\]`;
-const CITATIONS = new RegExp(`${LIST}(?: ?${LIST})*`, "g");
-const UNFINISHED = new RegExp(String.raw`(?:${LIST} ?)*(?:\[(?:b[\sb\d,，、]*)?)?$`);
+const CITATIONS = new RegExp(` ?${LIST}(?: ?${LIST})*`, "g");
+const UNFINISHED = new RegExp(String.raw` ?(?:${LIST} ?)*(?:\[(?:b[\sb\d,，、]*)?)?$`);
 
 /** Turns the temporary numbers a model cites into page numbers. A number that was never given to it is removed. */
 export function resolveCitations(text: string, refs: ReadonlyMap<string, Block>): { text: string; citations: Citation[] } {

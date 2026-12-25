@@ -1,0 +1,162 @@
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { Message, StudyEvent } from "../shared/contracts.ts";
+import { messageOf, type Api } from "./api.ts";
+import { Markdown } from "./Markdown.tsx";
+import { Settings } from "./Settings.tsx";
+
+const NEEDS_SETTINGS = new Set(["not_connected", "login_expired", "key_missing", "model_not_chosen", "model_unknown"]);
+const NEAR_END_PX = 80;
+
+export function applyEvent(messages: Message[], event: StudyEvent): Message[] {
+  if (event.type === "snapshot") return event.messages;
+  if (event.type === "delta") return messages.map((message) => message.id === event.messageId ? { ...message, text: message.text + event.text } : message);
+  return [...messages.filter((message) => message.id !== event.message.id), event.message].toSorted((a, b) => a.order - b.order);
+}
+
+/** The messages of a thread, kept up to date. `messages` is null until they have arrived. */
+export function useThread(api: Api, threadId: string) {
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  useEffect(() => api.events(threadId, (event) => {
+    setTrouble(null);
+    setMessages((now) => applyEvent(now ?? [], event));
+  }, setTrouble), [api, threadId]);
+  return { messages, trouble, streaming: messages?.at(-1)?.status === "streaming" };
+}
+
+type TalkProps = { api: Api; messages: Message[]; onPage: (page: number) => void; onQuote?: (messageId: string, quote: string) => void; children?: ReactNode };
+
+export function Talk({ api, messages, onPage, onQuote, children }: TalkProps) {
+  const list = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  // Follows the text while the learner is at its end; whoever has scrolled up to read is left alone.
+  useLayoutEffect(() => {
+    const box = list.current;
+    if (box && following.current) box.scrollTop = box.scrollHeight;
+  }, [messages]);
+  const onScroll = () => {
+    const box = list.current;
+    if (box) following.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END_PX;
+  };
+  const retry = (id: string) => {
+    setProblem(null);
+    api.retryAnswer(id).catch((error: unknown) => setProblem(messageOf(error)));
+  };
+  const quote = () => {
+    const found = onQuote && quoteOf(getSelection());
+    if (found) onQuote(found.messageId, found.quote);
+  };
+
+  return (
+    <div className="talk" ref={list} onScroll={onScroll} onMouseUp={quote}>
+      {messages.map((message, i) => message.role === "user"
+        ? <Asked key={message.id} api={api} message={message} />
+        : <Answer key={message.id} message={message} onPage={onPage}>
+            {message.error && (
+              <div className="answer-end">
+                <p className="problem">{message.error.message}</p>
+                {i === messages.length - 1 && <button type="button" onClick={() => retry(message.id)}>重试</button>}
+              </div>
+            )}
+            {i === messages.length - 1 && message.error && NEEDS_SETTINGS.has(message.error.code) && <Settings api={api} />}
+          </Answer>)}
+      {problem && <p role="alert" className="problem">{problem}</p>}
+      {children}
+    </div>
+  );
+}
+
+function Asked({ api, message: { text, selection } }: { api: Api; message: Message }) {
+  return (
+    <div className="asked">
+      {selection && <Picked page={selection.page} text={selection.text} image={selection.hasImage ? api.selectionImageUrl(selection.id) : null} />}
+      <p>{text}</p>
+    </div>
+  );
+}
+
+export function Picked({ page, text, image }: { page: number; text: string; image: string | null }) {
+  return (
+    <blockquote className="picked">
+      {image && <img src={image} alt={`第 ${page} 页的截图`} loading="lazy" />}
+      {text && <Markdown text={text} />}
+    </blockquote>
+  );
+}
+
+function Answer({ message, onPage, children }: { message: Message; onPage: (page: number) => void; children: ReactNode }) {
+  const pages = [...new Set(message.citations.map(({ page }) => page))].toSorted((a, b) => a - b);
+  return (
+    <article className="answer" aria-busy={message.status === "streaming"}>
+      <div data-answer={message.id}>{message.text && <Markdown text={message.text} />}</div>
+      {message.status === "streaming" && !message.text && <p className="hint">正在想</p>}
+      {pages.length > 0 && (
+        <p className="sources">出处 {pages.map((page) => <button key={page} type="button" className="quiet" onClick={() => onPage(page)}>第 {page} 页</button>)}</p>
+      )}
+      {children}
+    </article>
+  );
+}
+
+/** The words marked in one answer. A formula is copied as its LaTeX: its typeset form is not readable as text. */
+export function quoteOf(selected: Selection | null): { messageId: string; quote: string } | null {
+  if (!selected?.rangeCount || selected.isCollapsed) return null;
+  const answerOf = (node: Node | null) => (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-answer]") ?? null;
+  const answer = answerOf(selected.anchorNode);
+  if (!answer?.dataset.answer || answer !== answerOf(selected.focusNode)) return null;
+  const words = document.createElement("div");
+  words.append(selected.getRangeAt(0).cloneContents());
+  for (const formula of words.querySelectorAll(".katex")) {
+    const latex = formula.querySelector("annotation")?.textContent;
+    if (latex) formula.replaceWith(`$${latex}$`);
+  }
+  const quote = words.textContent.trim();
+  return quote ? { messageId: answer.dataset.answer, quote } : null;
+}
+
+/** `fallback` is asked when nothing was typed; without it, something has to be typed. */
+type Action = { name: string; fallback?: string; blocked?: boolean; run: (text: string) => Promise<void> };
+export type Draft = { text: string; problem: string | null };
+type ComposerProps = { label: string; placeholder: string; actions: Action[]; streaming: boolean; onStop: () => Promise<void>; draft?: Draft; children?: ReactNode };
+
+/** The question box. Enter runs the last action, which is the main one. A question that was refused stays in the box. */
+export function Composer({ label, placeholder, actions, streaming, onStop, draft, children }: ComposerProps) {
+  const [text, setText] = useState(draft?.text ?? "");
+  const [problem, setProblem] = useState(draft?.problem ?? null);
+  const [busy, setBusy] = useState(false);
+  const main = actions.at(-1);
+  const possible = (action: Action) => !busy && !action.blocked && !!(text.trim() || action.fallback);
+
+  const attempt = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setProblem(null);
+    try { await work(); } catch (error) { setProblem(messageOf(error)); }
+    setBusy(false);
+  };
+  const run = (action: Action) => attempt(async () => {
+    await action.run(text.trim() || (action.fallback ?? ""));
+    setText("");
+  });
+  const onKey = (event: KeyboardEvent) => {
+    // Enter also confirms a word in a Chinese input method.
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (main && possible(main)) void run(main);
+  };
+
+  return (
+    <div className="composer">
+      {children}
+      {problem && <p role="alert" className="problem">{problem}</p>}
+      <textarea aria-label={label} placeholder={placeholder} rows={2} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} />
+      <div className="row actions">
+        {streaming && <button type="button" onClick={() => void attempt(onStop)}>停止</button>}
+        {actions.map((action) => (
+          <button key={action.name} type="button" className={action === main ? "primary" : undefined} disabled={!possible(action)} onClick={() => void run(action)}>{action.name}</button>
+        ))}
+      </div>
+    </div>
+  );
+}

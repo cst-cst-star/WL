@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, ModelInfo, ParseProgress, Section, type ManualSection } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, ModelInfo, ParseProgress, Section, SideSummary, StudyEvent, Thread, type ManualSection, type NewSide, type SelectionInput } from "../shared/contracts.ts";
 
 /** A request the server refused or could not answer. `message` is ready to show. */
 export class ApiFailure extends Error {
@@ -48,6 +48,19 @@ async function call<T>(schema: z.ZodType<T>, method: string, url: string, body?:
 }
 
 const Nothing = z.undefined();
+const Accepted = z.object({ userMessageId: z.string(), assistantMessageId: z.string() });
+
+/** Listens to a thread. The browser connects again by itself, and the server then sends everything anew. */
+function events(threadId: string, onEvent: (event: StudyEvent) => void, onTrouble: (message: string) => void): () => void {
+  const source = new EventSource(`/api/threads/${threadId}/events`);
+  source.onmessage = (sent: MessageEvent<string>) => {
+    const event = StudyEvent.safeParse(JSON.parse(sent.data));
+    if (event.success) onEvent(event.data);
+    else onTrouble("WL 返回了意外的结果，请刷新页面。");
+  };
+  source.onerror = () => onTrouble(source.readyState === EventSource.CLOSED ? "收不到新的回答了，请刷新页面。" : "和 WL 的连接断了，正在重新连接。请确认运行 WL 的窗口还开着。");
+  return () => source.close();
+}
 
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),
@@ -65,6 +78,13 @@ export const api = {
   logout: () => call(Nothing, "DELETE", "/auth"),
   models: () => call(z.array(ModelInfo), "GET", "/models"),
   selectModel: (id: string) => call(Nothing, "PUT", "/models/selected", { id }),
+  threads: (sectionId: string) => call(z.object({ main: Thread, sides: z.array(SideSummary) }), "GET", `/sections/${sectionId}/threads`),
+  events,
+  openSide: (sectionId: string, from: NewSide) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
+  ask: async (threadId: string, text: string, selection: SelectionInput | null) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection }); },
+  stop: (threadId: string) => call(Nothing, "POST", `/threads/${threadId}/stop`),
+  retryAnswer: (messageId: string) => call(Nothing, "POST", `/messages/${messageId}/retry`),
+  selectionImageUrl: (selectionId: string) => `/api/selections/${selectionId}/image`,
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
 };
 export type Api = typeof api;

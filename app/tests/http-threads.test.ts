@@ -91,7 +91,7 @@ test("stopping, trying again, and asking while busy", async () => {
   const [snapshot] = events;
   const answer: Message | undefined = snapshot?.type === "snapshot" ? snapshot.messages[1] : undefined;
   expect(answer).toMatchObject({ status: "interrupted" });
-  expect((await send("POST", `/messages/${answer?.id}/retry`)).status).toBe(202);
+  expect((await send("POST", `/messages/${answer?.id}/retry`)).status).toBe(204);
   await leave();
 });
 

@@ -106,7 +106,7 @@ test("a section that is not parsed yet is said to be so", () => {
 
 const refs = new Map([["b1", block(12, 0, "")], ["b2", block(12, 1, "")], ["b3", block(158, 0, "")]]);
 test.each([
-  ["见 [b3]。", "见 （p.158）。", ["b3"]],
+  ["见 [b3]。", "见（p.158）。", ["b3"]],
   ["见[b1][b2]", "见（p.12）", ["b1", "b2"]],
   ["见[b1, b3、b1]", "见（p.12、p.158）", ["b1", "b3"]],
   ["没有这一段[b99]。", "没有这一段。", []],
@@ -116,5 +116,5 @@ test.each([
   expect(resolveCitations(text, refs)).toEqual({ text: expected, citations: used.map((ref) => ({ ref, page: refs.get(ref)?.page })) });
 });
 
-test.each([["好[", "好", "["], ["好[b1", "好", "[b1"], ["好[b1]", "好", "[b1]"], ["好[b1, b", "好", "[b1, b"], ["好[1", "好[1", ""], ["\\[x", "\\[x", ""], ["好[b1]。", "好[b1]。", ""]])(
+test.each([["好[", "好", "["], ["好[b1", "好", "[b1"], ["好[b1]", "好", "[b1]"], ["好[b1, b", "好", "[b1, b"], ["好 ", "好", " "], ["好 [b1", "好", " [b1"], ["好[1", "好[1", ""], ["\\[x", "\\[x", ""], ["好[b1]。", "好[b1]。", ""]])(
   "a citation still being written in %j is held back", (text, ready, held) => expect(splitUnfinished(text)).toEqual([ready, held]));

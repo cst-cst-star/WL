@@ -18,10 +18,13 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
     "@hono/node-server": "2.2.0",
+    "@streamdown/math": "1.1.0",
     "hono": "5.0.5",
+    "katex": "0.19.1",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "streamdown": "2.8.4",
     "zod": "4.6.7"
   },
   "devDependencies": {

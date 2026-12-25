@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
+import type { Book, ParseProgress, Section, StudyEvent } from "../shared/contracts.ts";
 import { ApiFailure, type Api } from "../web/api.ts";
 import type { PdfSource } from "../web/pdf.ts";
 import { Workspace } from "../web/Workspace.tsx";
@@ -19,7 +19,10 @@ function setup(change: Partial<ParseProgress> = {}, replace: Partial<Api> = {}) 
   const progress: ParseProgress = { done: 3, failed: 0, total: 3, running: false, problem: null, failure: null, pages: ["done", "done", "done"], ...change };
   const calls = { openSection: vi.fn(() => Promise.resolve(undefined)), resume: vi.fn(() => Promise.resolve(undefined)) };
   const api = {
-    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]), ...replace,
+    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]),
+    threads: () => Promise.resolve({ main: { id: "t", sectionId: "s", kind: "main", origin: null }, sides: [] }),
+    events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [] }))); return () => {}; },
+    ...replace,
   } as unknown as Api;
   render(<Workspace api={api} book={BOOK} onLeave={() => {}} />);
   return calls;
@@ -105,4 +108,14 @@ test("when WL stays unreachable, progress stops asking and offers to connect aga
   fireEvent.click(screen.getByRole("button", { name: "重新连接" }));
   expect(progress).toHaveBeenCalledTimes(asked + 1);
   vi.useRealTimers();
+});
+
+test("a half-typed question is still there after looking at the contents", async () => {
+  setup();
+  fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));
+  fireEvent.change(await screen.findByLabelText("你的问题"), { target: { value: "为什么要" } });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  await screen.findByRole("navigation", { name: "目录" });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>("你的问题").value).toBe("为什么要");
 });
