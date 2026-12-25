@@ -66,3 +66,11 @@ test("another service has no sign-in; it names the missing key", async () => {
   await screen.findByText(/没有找到 deepseek 的 key/);
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test("the model shown is the one that will be used, also when the usual one is not offered", async () => {
+  const { state } = setup({ connected: true, model: "usual" }, { models: () => {
+    state.auth = { ...state.auth, model: "b" };   // the server learns from the list that it has to use another one
+    return Promise.resolve([{ id: "b", name: "模型 B" }]);
+  } });
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("模型").value).toBe("b"));
+});

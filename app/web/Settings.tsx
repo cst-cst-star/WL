@@ -27,9 +27,10 @@ export function Settings({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) 
   useEffect(() => {
     if (!usable) return;
     let shown = true;
-    api.models().then((found) => { if (shown) { setModels(found); setProblem(null); } }, (error: unknown) => { if (shown) setProblem(messageOf(error)); });
+    // Reading the list can also change which model is used by default, so the status is asked for again.
+    api.models().then((found) => { if (shown) { setModels(found); setProblem(null); void refresh(); } }, (error: unknown) => { if (shown) setProblem(messageOf(error)); });
     return () => { shown = false; };
-  }, [api, usable]);
+  }, [api, usable, refresh]);
 
   const act = async (work: () => Promise<void>) => {
     setBusy(true);

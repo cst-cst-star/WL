@@ -1,15 +1,15 @@
-import type { Block, Citation, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
-import { resolveCitations, splitUnfinished } from "../tutor/citations.ts";
+import { dropHalfCitation, resolveCitations, splitUnfinished } from "../tutor/citations.ts";
 import { buildContext, type ContextInput, type PastTurn } from "../tutor/context.ts";
 import type { ModelClient, ModelEvent } from "../tutor/model.ts";
 import type { StudyStore } from "./store.ts";
 
 const MAX_ANSWERS = 3;
 const BUDGET_CHARS = 60_000;
-const MAIN_TAIL_MESSAGES = 6;   // three questions and their answers
+const MAIN_TAIL_ROUNDS = 3;
 
 type Listener = (event: StudyEvent) => void;
 type Usage = Extract<ModelEvent, { type: "done" }>["usage"];
@@ -17,8 +17,14 @@ type Deps = {
   store: StudyStore; library: LibraryStore; models: Pick<ModelClient, "stream">; log: Log; saveEveryMs?: number;
   blocks: (bookId: string, first: number, last: number) => Block[];
 };
-/** An answer being written. `text` runs ahead of the database by at most one saving interval. */
-type Running = { thread: Thread; messageId: string; text: string; citations: Citation[]; abort: AbortController; unsaved: WlError | null; ended: Promise<void> };
+type Words = Pick<Message, "text" | "citations">;
+type Ending = Words & Pick<Message, "status" | "error">;
+/**
+ * An answer being written. `now` runs ahead of the database by at most one saving interval. `before` is what an earlier
+ * attempt had written: it is kept until this one has more, so trying again never loses anything.
+ */
+type Running = { thread: Thread; messageId: string; now: Words; before: Words; abort: AbortController; unsaved: WlError | null; ended: Promise<void> };
+const NOTHING: Words = { text: "", citations: [] };
 
 /**
  * Runs conversations. An answer belongs to its thread, not to the page that asked for it: it goes on when nobody listens.
@@ -70,7 +76,7 @@ export class StudyService {
     const { bookId } = this.#deps.library.getSection(thread.sectionId);
     const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection));
     this.#publish(threadId, { type: "message", message: this.#deps.store.message(ids.userMessageId) });
-    this.#start(thread, ids.assistantMessageId);
+    this.#start(thread, ids.assistantMessageId, NOTHING);
     return ids;
   }
 
@@ -82,8 +88,8 @@ export class StudyService {
     if (last?.id !== messageId || last.role !== "assistant" || last.status === "done") {
       throw new WlError("logic", "nothing_to_retry", "只能重试最后一个没有完成的回答。");
     }
-    this.#deps.store.update(messageId, { text: "", status: "streaming", error: null, citations: [] });
-    this.#start(thread, messageId);
+    this.#deps.store.update(messageId, { ...last, status: "streaming", error: null });
+    this.#start(thread, messageId, { text: last.text, citations: last.citations });
   }
 
   async stop(threadId: string): Promise<void> {
@@ -125,12 +131,12 @@ export class StudyService {
   #current(message: Message): Message {
     if (message.status !== "streaming") return message;
     const running = this.#running.get(message.threadId);
-    if (running?.messageId === message.id) return { ...message, text: running.text };
+    if (running?.messageId === message.id) return { ...message, ...running.now };
     return { ...message, status: "interrupted", error: { code: "stream_interrupted", message: "WL 关闭时回答还没有完成。", retryable: true } };
   }
 
-  #start(thread: Thread, messageId: string): void {
-    const running: Running = { thread, messageId, text: "", citations: [], abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
+  #start(thread: Thread, messageId: string, before: Words): void {
+    const running: Running = { thread, messageId, now: NOTHING, before, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
     this.#running.set(thread.id, running);
     this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
     running.ended = this.#answer(running);
@@ -149,15 +155,15 @@ export class StudyService {
       } finally {
         this.#release();
       }
-      if (!running.text.trim()) throw new WlError("model", "empty_answer", "模型没有写出回答，请重试。", { retryable: true });
+      if (!running.now.text.trim()) throw new WlError("model", "empty_answer", "模型没有写出回答，请重试。", { retryable: true });
     } catch (error) {
       failure = running.unsaved ?? (running.abort.signal.aborted ? stopped() : error);
     }
     const error = failure === null ? null : this.#explain(failure);
-    const outcome = !error ? "done" : running.text || error.code === "stopped" ? "interrupted" : "failed";
-    this.#finish(running, { text: running.text, status: outcome, error, citations: running.citations });
+    const words = error ? longer(running) : running.now;
+    const ending = this.#finish(running, { ...words, error, status: !error ? "done" : words.text || error.code === "stopped" ? "interrupted" : "failed" });
     this.#deps.log("answer", {
-      kind: thread.kind, outcome, code: error?.code ?? null, ms: Math.round(performance.now() - began), first_ms: first,
+      kind: thread.kind, outcome: ending.status, code: ending.error?.code ?? null, ms: Math.round(performance.now() - began), first_ms: first,
       input: usage?.input ?? null, cached: usage?.cached ?? null, output: usage?.output ?? null,
     });
   }
@@ -165,28 +171,31 @@ export class StudyService {
   /** Asks the model and passes its words on as they come. Returns when the answer is complete. */
   async #write(running: Running, onWords: () => void): Promise<Usage> {
     const { request, refs } = buildContext(this.#contextOf(running));
-    let held = "";
+    let raw = "";
     let timer: NodeJS.Timeout | null = null;
-    const add = (raw: string) => {
-      const { text, citations } = resolveCitations(raw, refs);
-      if (!text) return;
-      running.text += text;
-      running.citations.push(...citations.filter(({ ref }) => !running.citations.some((known) => known.ref === ref)));
-      this.#publish(running.thread.id, { type: "delta", messageId: running.messageId, text });
+    // Settled text only ever grows, so what was sent stays right and only the rest has to be sent.
+    const show = (settled: string) => {
+      const now = resolveCitations(settled, refs);
+      const added = now.text.slice(running.now.text.length);
+      running.now = now;
+      if (!added) return;
+      this.#publish(running.thread.id, { type: "delta", messageId: running.messageId, text: added });
       timer ??= setTimeout(() => { timer = null; this.#save(running); }, this.#deps.saveEveryMs ?? 500);
     };
     try {
       for await (const event of this.#deps.models.stream({ ...request, signal: running.abort.signal })) {
         if (event.type === "done") {
-          add(held);
+          show(raw);
           return event.usage;
         }
         onWords();
-        const [ready, rest] = splitUnfinished(held + event.text);
-        held = rest;
-        add(ready);
+        raw += event.text;
+        show(splitUnfinished(raw)[0]);
       }
       throw new WlError("network", "stream_interrupted", "回答到一半断开了，请重试。", { retryable: true });
+    } catch (error) {
+      show(dropHalfCitation(raw));
+      throw error;
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -212,21 +221,22 @@ export class StudyService {
       kind: thread.kind, title: section.title, blocks: this.#deps.blocks(section.bookId, section.startPage, section.endPage),
       origin: start ? { picked: start } : origin && "quote" in origin ? { quote: origin.quote } : null,
       history: past(before), question: { text: question.text, picked: picked(question.selection) },
-      mainTail: main ? past(store.messages(main.id)).slice(-MAIN_TAIL_MESSAGES) : [], budgetChars: BUDGET_CHARS,
+      mainTail: main ? past(lastRounds(store.messages(main.id))) : [], budgetChars: BUDGET_CHARS,
     };
   }
 
   /** Runs from a timer, where nobody can catch a failure: it ends the answer instead. */
   #save(running: Running): void {
     try {
-      this.#deps.store.update(running.messageId, { text: running.text, status: "streaming", error: null, citations: running.citations });
+      this.#deps.store.update(running.messageId, { ...longer(running), status: "streaming", error: null });
     } catch (error) {
       running.unsaved = error instanceof WlError ? error : new WlError("logic", "internal", "保存回答时出错，请重试。", { cause: error });
       running.abort.abort();
     }
   }
 
-  #finish(running: Running, ending: Pick<Message, "text" | "status" | "error" | "citations">): void {
+  /** Returns how the answer really ended: storing it can fail too. */
+  #finish(running: Running, ending: Ending): Ending {
     const { thread, messageId } = running;
     let shown = ending;
     try {
@@ -236,6 +246,7 @@ export class StudyService {
     }
     this.#running.delete(thread.id);
     this.#publish(thread.id, { type: "message", message: { ...this.#deps.store.message(messageId), ...shown } });
+    return shown;
   }
 
   #explain(error: unknown): NonNullable<Message["error"]> {
@@ -270,3 +281,10 @@ export class StudyService {
 }
 
 const stopped = () => new WlError("logic", "stopped", "已停止。");
+const longer = ({ now, before }: Running): Words => now.text.length >= before.text.length ? now : before;
+
+/** The latest questions that have an answer, each with it. */
+const lastRounds = (messages: Message[]): Message[] => messages.flatMap((answer, i) => {
+  const question = messages[i - 1];
+  return question && answer.role === "assistant" && answer.status !== "streaming" && answer.text.trim() ? [[question, answer]] : [];
+}).slice(-MAIN_TAIL_ROUNDS).flat();

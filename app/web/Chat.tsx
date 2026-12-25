@@ -54,7 +54,7 @@ function OpenChat({ api, section, attached, onAttach, onPage, main, sides, reloa
   return (
     <div className="chat">
       {trouble && <p role="alert" className="problem banner">{trouble}</p>}
-      <Talk api={api} messages={messages ?? []} onPage={onPage} onQuote={(messageId, quote) => onAttach({ messageId, quote })}>
+      <Talk api={api} messages={messages ?? []} covered={side !== null} onPage={onPage} onQuote={(messageId, quote) => onAttach({ messageId, quote })}>
         {messages?.length === 0 && <p className="hint">可以让 AI 按教材顺序讲，也可以在左边选中看不懂的地方再问。</p>}
       </Talk>
       <Composer label="你的问题" placeholder="问这一节的内容，按 Enter 发送" streaming={streaming} onStop={() => api.stop(main.id)}
@@ -71,7 +71,7 @@ function OpenChat({ api, section, attached, onAttach, onPage, main, sides, reloa
           </figure>
         )}
       </Composer>
-      {side && <SideChat api={api} view={side} sides={sides} onView={setSide} onClose={() => setSide(null)} onPage={onPage} />}
+      {side && <SideChat api={api} view={side} sides={sides} onView={setSide} onClose={() => setSide(null)} onAsked={() => void reload()} onPage={onPage} />}
     </div>
   );
 }

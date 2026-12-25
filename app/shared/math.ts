@@ -1,14 +1,19 @@
 /** Models write formulas and bold text in ways that neither the page nor Obsidian reads. These functions bring them into one form. */
 
 const FENCE = /(?:^|(?<=\n))[ \t]*(?<fence>`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\k<fence>[ \t]*(?=\n|$)|$)|$)/;
-const CODE = /(?<!`)(?<ticks>`+)(?!`)[\s\S]*?(?<!`)\k<ticks>(?!`)/;
+// Like Markdown, only within one paragraph: a stray mark must not pair up with one further down.
+const CODE = /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/;
 const DISPLAY = /(?<lead>[ \t]*)(?<!\\)(?:\\\[(?<display>[\s\S]+?)(?<!\\)\\\]|\$\$(?<dollars>[\s\S]+?)(?<!\\)\$\$)[ \t]*/;
 const INLINE = /(?<!\\)\\\((?<inline>[\s\S]+?)(?<!\\)\\\)/;
-const either = (...patterns: RegExp[]) => new RegExp(patterns.map((pattern) => pattern.source).join("|"), "g");
+export const either = (...patterns: RegExp[]) => new RegExp(patterns.map((pattern) => pattern.source).join("|"), "g");
 
 const MATH = either(FENCE, CODE, DISPLAY, INLINE);
 const FORMULA = either(FENCE, CODE, /\$\$(?<display>[\s\S]+?)\$\$/, /(?<![\\$])\$(?<inline>[^$\n]+?)(?<!\\)\$/);
 const BOLD = either(FENCE, CODE, /\*\*(?<open>[“‘（《【]*)(?<words>[^*\n]+?)(?<close>[：，。；、！？”’）》】]*)\*\*/);
+
+/** Code and formulas in any notation: text whose characters mean themselves. A fence that is still open reaches to the end. */
+export const VERBATIM = either(FENCE, CODE, /(?<!\\)\\\[(?:(?!\n[ \t]*\n)[\s\S])+?(?<!\\)\\\]/, /(?<!\\)\\\((?:(?!\n[ \t]*\n)[\s\S])+?(?<!\\)\\\)/,
+  /(?<!\\)\$\$(?:(?!\n[ \t]*\n)[\s\S])+?\$\$/, /(?<![\\$])\$[^$\n]+?(?<!\\)\$/);
 
 type Groups = Record<string, string | undefined>;
 

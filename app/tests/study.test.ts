@@ -240,3 +240,69 @@ test("a section of one's own that has a conversation cannot be removed, and the 
   expect(() => library.replaceManualSections(book.id, base, [])).toThrow(code("section_in_use"));
   expect(service.messages(thread.id)).toHaveLength(2);
 });
+
+test("trying again never leaves less than there was", async () => {
+  const { service, section, asked, open } = await study({ saveEveryMs: 1 });
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, ask("讲"));
+  const broken = () => new WlError("network", "offline", "连不上。", { retryable: true });
+  await settle();
+  asked[0]?.say("很长的前半段[b1]。"); asked[0]?.fail(broken());
+  await settle();
+  const before = { status: "interrupted", text: "很长的前半段（p.1）。", citations: [{ ref: "b1", page: 1 }] };
+  service.retry(assistantMessageId);
+  expect(service.messages(id)[1]).toMatchObject({ status: "streaming", text: "" });
+  expect(open().messages(id)[1]).toMatchObject(before);   // WL ends here
+  await settle();
+  asked[1]?.say("短");
+  await settle();
+  expect(open().messages(id)[1]).toMatchObject(before);
+  asked[1]?.fail(broken());
+  await settle();
+  expect(service.messages(id)[1]).toMatchObject({ ...before, error: { code: "offline" } });
+  service.retry(assistantMessageId);
+  await settle();
+  asked[2]?.say("完整"); asked[2]?.done();
+  await settle();
+  expect(open().messages(id)[1]).toMatchObject({ status: "done", text: "完整", citations: [] });
+});
+
+test("a citation that had arrived when the answer broke off is kept, half of one is not", async () => {
+  const { service, section, asked } = await study();
+  const side = () => service.openSide(section.id, { selection: picked() }).id;
+  const [whole, half] = [side(), side()];
+  for (const id of [whole, half]) service.send(id, ask("问"));
+  await settle();
+  const cut = () => new WlError("network", "stream_interrupted", "断开了。", { retryable: true });
+  asked[0]?.say("结论[b2]"); asked[0]?.fail(cut());
+  asked[1]?.say("结论[b1][b"); asked[1]?.fail(cut());
+  await settle();
+  expect(service.messages(whole)[1]).toMatchObject({ text: "结论（p.2）", citations: [{ ref: "b2", page: 2 }] });
+  expect(service.messages(half)[1]).toMatchObject({ text: "结论（p.1）" });
+});
+
+test("a side question sees the last three complete rounds, whatever the main conversation is doing", async () => {
+  const { service, section, asked, texts } = await study();
+  const main = service.mainThread(section.id);
+  for (let i = 0; i < 4; i++) {
+    service.send(main.id, ask(`主问${i}`));
+    await settle();
+    asked[i]?.say(`主答${i}`); asked[i]?.done();
+    await settle();
+  }
+  service.send(main.id, ask("主问4"));
+  service.send(service.openSide(section.id, { selection: picked() }).id, ask("侧"));
+  await settle();
+  expect(texts(5).match(/主[问答]\d/g)).toEqual(["主问1", "主答1", "主问2", "主答2", "主问3", "主答3"]);
+});
+
+test("an answer that could not be stored is logged as such", async () => {
+  const { db, service, section, asked, logged } = await study();
+  const { id } = service.mainThread(section.id);
+  service.send(id, ask("讲"));
+  await settle();
+  db.exec("CREATE TRIGGER full BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  asked[0]?.say("好"); asked[0]?.done();
+  await settle();
+  expect(JSON.parse(logged.at(-1) ?? "")).toMatchObject({ event: "answer", outcome: "interrupted", code: "store_failed" });
+});

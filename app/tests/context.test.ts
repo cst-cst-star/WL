@@ -111,10 +111,31 @@ test.each([
   ["见[b1, b3、b1]", "见（p.12、p.158）", ["b1", "b3"]],
   ["没有这一段[b99]。", "没有这一段。", []],
   ["混合[b99,b3]", "混合（p.158）", ["b3"]],
+  ["`a[b1]` 和 $x[b1]$ 和 \\(y[b1]\\)，见[b3]", "`a[b1]` 和 $x[b1]$ 和 \\(y[b1]\\)，见（p.158）", ["b3"]],
+  ["```c\na[b1];\n```\n见[b3]", "```c\na[b1];\n```\n见（p.158）", ["b3"]],
+  ["```c\na[b1]; 还没写完", "```c\na[b1]; 还没写完", []],
+  ["\\[\nx[b1]\n\\] 和 $$y[b2]$$", "\\[\nx[b1]\n\\] 和 $$y[b2]$$", []],
+  ["落单的 ` 号[b1]\n\n下一段 ` 也落单[b3]", "落单的 ` 号（p.12）\n\n下一段 ` 也落单（p.158）", ["b1", "b3"]],
   ["数组 a[1] 和 \\[x\\] 不变", "数组 a[1] 和 \\[x\\] 不变", []],
 ])("citations in %j", (text, expected, used) => {
   expect(resolveCitations(text, refs)).toEqual({ text: expected, citations: used.map((ref) => ({ ref, page: refs.get(ref)?.page })) });
 });
 
-test.each([["好[", "好", "["], ["好[b1", "好", "[b1"], ["好[b1]", "好", "[b1]"], ["好[b1, b", "好", "[b1, b"], ["好 ", "好", " "], ["好 [b1", "好", " [b1"], ["好[1", "好[1", ""], ["\\[x", "\\[x", ""], ["好[b1]。", "好[b1]。", ""]])(
+test.each([["好[", "好", "["], ["好[b1", "好", "[b1"], ["好[b1]", "好", "[b1]"], ["好[b1, b", "好", "[b1, b"], ["好 ", "好", " "], ["好 [b1", "好", " [b1"], ["好[1", "好[1", ""], ["好`a[b1]", "好", "`a[b1]"], ["好`a`", "好`a`", ""], ["好\\(x[b1]", "好", "\\(x[b1]"], ["好$x", "好", "$x"], ["好\\", "好", "\\"],
+  ["```c\na[b1]", "```c\na[b1]", ""], ["落单 ` 号\n\n下一段", "落单 ` 号\n\n下一段", ""], ["\\[x", "", "\\[x"], ["好[b1]。", "好[b1]。", ""]])(
   "a citation still being written in %j is held back", (text, ready, held) => expect(splitUnfinished(text)).toEqual([ready, held]));
+
+test("whatever pieces an answer arrives in, what was shown never has to be taken back", () => {
+  const whole = "见 [b1][b3]。`a[b1]` 与 \\(x[b1]\\) \\[\ny\n\\]\n\n```c\nq[b1];\n```\n价格 $5。\n\n完[b3]";
+  for (const size of [1, 2, 3, 7]) {
+    let raw = "";
+    let shown = "";
+    for (let i = 0; i < whole.length; i += size) {
+      raw += whole.slice(i, i + size);
+      const now = resolveCitations(splitUnfinished(raw)[0], refs).text;
+      expect(now.startsWith(shown)).toBe(true);
+      shown = now;
+    }
+    expect(resolveCitations(whole, refs).text.startsWith(shown)).toBe(true);
+  }
+});

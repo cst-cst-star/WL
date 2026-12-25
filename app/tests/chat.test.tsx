@@ -188,3 +188,31 @@ test("a conversation that cannot be loaded says so and can be loaded again", asy
   await userEvent.click(screen.getByRole("button", { name: "重新读取" }));
   await screen.findByRole("button", { name: "开始讲这一节" });
 });
+
+test("the main conversation does not move while a side question lies over it, nor when that is closed", async () => {
+  const sides = [{ thread: SIDE, question: "它是什么" }];
+  const { tell } = setup({ sides, talk: { main: [message("main", 0, "讲"), message("main", 1, "一段", { status: "streaming" })] } });
+  const list = (await screen.findByText("一段")).closest<HTMLElement>(".talk");
+  if (!list) throw new Error("no scrolling list");
+  vi.spyOn(list, "scrollHeight", "get").mockReturnValue(500);
+  tell("main", { type: "delta", messageId: "main-1", text: "甲" });
+  expect(list.scrollTop).toBe(500);
+  list.scrollTop = 460;
+  await userEvent.click(screen.getByRole("button", { name: "侧问记录（1）" }));
+  tell("main", { type: "delta", messageId: "main-1", text: "乙" });
+  expect(list.scrollTop).toBe(460);
+  await userEvent.click(screen.getByRole("button", { name: "关闭侧问" }));
+  tell("main", { type: "delta", messageId: "main-1", text: "丙" });
+  expect(list.scrollTop).toBe(460);
+});
+
+test("a side question whose first message had to be sent again is in the list afterwards", async () => {
+  const ask = vi.fn<Api["ask"]>().mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue(undefined);
+  const threads = vi.fn<Api["threads"]>().mockImplementation(() => Promise.resolve({ main: MAIN, sides: ask.mock.calls.length > 1 ? [{ thread: SIDE, question: "它是什么" }] : [] }));
+  setup({ attached: { selection: PICKED }, ask, threads });
+  await userEvent.type(await box(), "它是什么");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  await userEvent.click(within(await screen.findByRole("dialog", { name: "侧问" })).getByRole("button", { name: "发送" }));
+  await userEvent.click(screen.getByRole("button", { name: "关闭侧问" }));
+  await screen.findByRole("button", { name: "侧问记录（1）" });
+});

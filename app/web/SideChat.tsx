@@ -4,10 +4,10 @@ import { Composer, Picked, Talk, useThread, type Draft } from "./Conversation.ts
 
 /** The open side question, or the list of earlier ones. */
 export type SideView = { thread: Thread; draft?: Draft } | "list";
-type Props = { api: Api; view: SideView; sides: SideSummary[]; onView: (view: SideView) => void; onClose: () => void; onPage: (page: number) => void };
+type Props = { api: Api; view: SideView; sides: SideSummary[]; onView: (view: SideView) => void; onClose: () => void; onAsked: () => void; onPage: (page: number) => void };
 
 /** Lies over the main conversation, which stays as it is underneath. */
-export function SideChat({ api, view, sides, onView, onClose, onPage }: Props) {
+export function SideChat({ api, view, sides, onView, onClose, onAsked, onPage }: Props) {
   return (
     <section className="side" role="dialog" aria-label="侧问">
       <div className="side-bar">
@@ -21,12 +21,12 @@ export function SideChat({ api, view, sides, onView, onClose, onPage }: Props) {
               <li key={thread.id}><button type="button" onClick={() => onView({ thread })}><span>{question}</span><small>{startOf(thread)}</small></button></li>
             ))}
           </ul>
-        : <OpenSide key={view.thread.id} api={api} thread={view.thread} draft={view.draft} onPage={onPage} />}
+        : <OpenSide key={view.thread.id} api={api} thread={view.thread} draft={view.draft} onAsked={onAsked} onPage={onPage} />}
     </section>
   );
 }
 
-function OpenSide({ api, thread, draft, onPage }: { api: Api; thread: Thread; draft?: Draft; onPage: (page: number) => void }) {
+function OpenSide({ api, thread, draft, onAsked, onPage }: { api: Api; thread: Thread; draft?: Draft; onAsked: () => void; onPage: (page: number) => void }) {
   const { messages, trouble, streaming } = useThread(api, thread.id);
   const { origin } = thread;
   return (
@@ -39,7 +39,7 @@ function OpenSide({ api, thread, draft, onPage }: { api: Api; thread: Thread; dr
       {trouble && <p role="alert" className="problem banner">{trouble}</p>}
       <Talk api={api} messages={messages ?? []} onPage={onPage} />
       <Composer label="追问" placeholder="接着这个小问题问" streaming={streaming} draft={draft} onStop={() => api.stop(thread.id)}
-        actions={[{ name: "发送", blocked: streaming, run: (text) => api.ask(thread.id, text, null) }]} />
+        actions={[{ name: "发送", blocked: streaming, run: async (text) => { await api.ask(thread.id, text, null); onAsked(); } }]} />
     </>
   );
 }
