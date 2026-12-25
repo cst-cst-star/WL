@@ -32,3 +32,15 @@ export const BBox = z.tuple([Unit, Unit, Unit, Unit]);
 export type BBox = z.infer<typeof BBox>;
 
 export type PositionedLine = { text: string; bbox: BBox };
+
+export const BlockType = z.enum(["title", "text", "equation", "table", "figure", "margin"]);
+export type BlockType = z.infer<typeof BlockType>;
+
+/** One paragraph, formula, table or figure of a page. `margin` is a running header, footer or page number. */
+export const Block = z.object({
+  id: z.string(), bookId: z.string(), page: Page, order: z.number().int().min(0), type: BlockType, bbox: BBox,
+  text: z.string(), parser: z.string(),
+});
+export type Block = z.infer<typeof Block>;
+/** A block as a parser returns it; the program gives it its id when it is stored. */
+export type ParsedBlock = Omit<Block, "id" | "bookId">;
