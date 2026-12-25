@@ -11,10 +11,10 @@ __pycache__/
 cookies.txt
 outputs/
 
-# Frontend dependencies and build output: built locally, never committed
+# App dependencies and build output: built locally, never committed
 node_modules/
-frontend/dist/
-frontend/*.tsbuildinfo
+app/dist/
+app/*.tsbuildinfo
 
 # unclebob quality-gate tools (crapper, dryer, mutator)
 .metrics/

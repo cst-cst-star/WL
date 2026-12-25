@@ -28,13 +28,13 @@ lint 命令包含还没 `git add` 的新文件。如果删了文件但还没提�
 
 | 机制 | 何时触发 | 做什么 |
 |---|---|---|
-| Stop hook：`python -m tools.judge check` | 每轮回复结束 | pyflakes（git 列出的全部 `.py`）+ pytest；`frontend/` 自上次通过后有变化时，再跑前端的 typecheck、lint、vitest（约 90 s）。失败就挡住本轮，让 Claude 继续修，最多连续 3 次 |
-| PostToolUse hook：`python -m tools.judge quick` | 每次 Edit/Write 之后 | 只检查刚改的那一个文件：`.py` 用 pyflakes（约 0.2 s），`frontend/` 下的 `.ts/.tsx` 用 eslint（约 3 s） |
+| Stop hook：`python -m tools.judge check` | 每轮回复结束 | pyflakes（git 列出的全部 `.py`）+ pytest；`app/` 自上次通过后有变化时，再跑前端的 typecheck、lint、vitest（约 90 s）。失败就挡住本轮，让 Claude 继续修，最多连续 3 次 |
+| PostToolUse hook：`python -m tools.judge quick` | 每次 Edit/Write 之后 | 只检查刚改的那一个文件：`.py` 用 pyflakes（约 0.2 s），`app/` 下的 `.ts/.tsx` 用 eslint（约 3 s） |
 | `permissions.deny` | Claude 用 Read 工具读文件时 | 拒绝读 `.env`、`.env.*` |
 
 几个取舍：
 
-- **前端检查按目录判断要不要跑。** 前端指纹用的是 `frontend/` 在 HEAD 里的 tree id，不是 commit id。所以只改 Python 或只提交 Python 时不会重跑前端，否则每轮要多等 90 秒。没装前端依赖（没有 `frontend/node_modules`）时，hook 会提示 `npm --prefix frontend ci`，但不会把这次记成“通过”。
+- **前端检查按目录判断要不要跑。** 前端指纹用的是 `app/` 在 HEAD 里的 tree id，不是 commit id。所以只改 Python 或只提交 Python 时不会重跑前端，否则每轮要多等 90 秒。没装前端依赖（没有 `app/node_modules`）时，hook 会提示 `npm --prefix app ci`，但不会把这次记成“通过”。
 - **deny 规则比 CLAUDE.md 里的一句话更可靠。** CLAUDE.md 只是请求，deny 由工具层强制执行。它管不到 Bash（比如 `cat .env`），所以 CLAUDE.md 里那条规则仍然保留。`tests/test_harness_settings.py` 把这些规则和两个 hook 固定住，防止被悄悄删掉。
 - **为什么还要 `quick`。** Stop hook 要到一轮结束才报 lint 错误，而那时已经在错误上叠了几次编辑。每次检查都会追加一行到 `.git/judge/quick-log.jsonl`（文件、工具、是否通过、耗时）。
 

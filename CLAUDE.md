@@ -125,8 +125,8 @@ plan, implement, review): `human` or `codex`. How it works: `docs/development.md
   and resolves each finding; majors outside the fix diff come back as `out_of_scope` notes.
 - **Overrides:** when the user overrides a judge decision, draft a new `J-n` precedent for
   `docs/decision-policy.md`; it is added only after the user approves it.
-- The Stop hook (`.claude/settings.json`) runs `tools.judge check` (pyflakes, then pytest, then the frontend's
-  typecheck, lint and vitest when `frontend/` changed) after every
+- The Stop hook (`.claude/settings.json`) runs `tools.judge check` (pyflakes, then pytest, then the app's
+  typecheck, lint and vitest when `app/` changed) after every
   turn and blocks the turn on failure. If you are waiting for the user, say so and end the turn instead
   of resolving their question to make the tests pass. A PostToolUse hook (`tools.judge quick`)
   lints each edited file at once; fix what it reports before editing on.
