@@ -32,6 +32,22 @@ const MIGRATIONS = [
    ALTER TABLE books ADD COLUMN stamp TEXT;`,
   // Version 2 kept MinerU's own words here, which could hold a download key.
   "UPDATE pages SET error = NULL;",
+  // Removing a section removes its threads only while they are empty: a message holds on to its thread.
+  `CREATE TABLE selections (
+     id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id), page INTEGER NOT NULL, bbox TEXT NOT NULL,
+     block_ids TEXT NOT NULL, text TEXT NOT NULL, has_image INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE threads (
+     id TEXT PRIMARY KEY, section_id TEXT NOT NULL REFERENCES sections(id) ON DELETE CASCADE, kind TEXT NOT NULL, ord INTEGER NOT NULL,
+     selection_id TEXT REFERENCES selections(id), message_id TEXT REFERENCES messages(id), quote TEXT,
+     UNIQUE (section_id, ord)
+   ) STRICT;
+   CREATE UNIQUE INDEX one_main_thread ON threads(section_id) WHERE kind = 'main';
+   CREATE TABLE messages (
+     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id), ord INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
+     selection_id TEXT REFERENCES selections(id), status TEXT NOT NULL, error TEXT, citations TEXT NOT NULL DEFAULT '[]',
+     UNIQUE (thread_id, ord)
+   ) STRICT;`,
 ];
 
 export function openDb(file: string): DatabaseSync {
@@ -74,11 +90,11 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
 }
 
 /** Runs a write and reports its failure as something only the user can fix, so that nobody retries the work before it. */
-export function saving<T>(write: () => T): T {
+export function saving<T>(write: () => T, advice = "再点“继续解析”"): T {
   try {
     return write();
   } catch (cause) {
     if (cause instanceof WlError) throw cause;
-    throw new WlError("resource", "store_failed", "数据保存不了，请检查磁盘空间，再点“继续解析”。", { cause });
+    throw new WlError("resource", "store_failed", `数据保存不了，请检查磁盘空间，${advice}。`, { cause });
   }
 }

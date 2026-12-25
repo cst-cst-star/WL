@@ -12,6 +12,8 @@ import { LibraryStore } from "./library/store.ts";
 import { consoleLog } from "./log.ts";
 import { pageParser } from "./parsing/page-parser.ts";
 import { ParseQueue } from "./parsing/queue.ts";
+import { StudyService } from "./study/service.ts";
+import { StudyStore } from "./study/store.ts";
 
 const webDir = fileURLToPath(new URL("../dist", import.meta.url));
 
@@ -25,7 +27,11 @@ function main(): void {
   const library = new LibraryStore(db);
   const mineru = mineruParser({ command: config.mineruCommand, workDir: path.join(config.dataDir, "tmp") });
   const queue = new ParseQueue({ db, library, parser: pageParser(mineru, (book) => library.bookFile(book.id)), log: consoleLog });
-  const app = createApp({ library, queue, models, log: consoleLog, webDir });
+  const study = new StudyService({
+    store: new StudyStore(db, path.join(config.dataDir, "selections")), library, models, log: consoleLog,
+    blocks: (bookId, first, last) => queue.blocks(bookId, first, last),
+  });
+  const app = createApp({ library, queue, models, study, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {
     queue.start();   // only now: a second WL that could not take the port must not touch the first one's pages
@@ -42,7 +48,7 @@ function main(): void {
     closing = true;
     server.close();
     if ("closeAllConnections" in server) server.closeAllConnections();
-    await queue.stop();
+    await Promise.all([queue.stop(), study.stopAll()]);
     db.close();
     process.exit(0);
   };

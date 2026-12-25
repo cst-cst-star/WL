@@ -6,3 +6,10 @@ export const consoleLog: Log = (event, fields = {}) => {
 };
 
 export const silentLog: Log = () => {};
+
+/** The stack without the message it starts with. If the message cannot be cut out for certain, nothing is kept. */
+export function framesOf({ stack = "", message }: Error): string {
+  const start = stack.indexOf(message);
+  if (start < 0) return "";
+  return stack.slice(start + message.length).split("\n").filter((line) => /^\s+at /.test(line)).slice(0, 8).join("\n");
+}

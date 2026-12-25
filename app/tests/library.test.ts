@@ -195,10 +195,12 @@ test("a file that was only touched, not changed, is still the book", async () =>
   expect(await store.bookFile(book.id)).toBe(file);
 });
 
+const WITHOUT_TALKS = "DROP TABLE messages; DROP TABLE threads; DROP TABLE selections;";   // added in version 5
+
 test("a database from the first trial version is upgraded with its content", async () => {
   const { dir, db, store } = library();
   const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(1))));
-  db.exec("ALTER TABLE books DROP COLUMN stamp; ALTER TABLE pages DROP COLUMN error; PRAGMA user_version = 1");
+  db.exec(WITHOUT_TALKS + "ALTER TABLE books DROP COLUMN stamp; ALTER TABLE pages DROP COLUMN error; PRAGMA user_version = 1");
   db.close();
   const again = openDb(path.join(dir, "wl.db"));
   const upgraded = new LibraryStore(again);
@@ -231,7 +233,7 @@ test("a full disk while checking a book's file is a storage problem, not a parsi
 test("failure messages stored by an earlier version, which could hold MinerU's own output, are removed", async () => {
   const { dir, db, store } = library();
   const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(1))));
-  db.exec("UPDATE pages SET status = 'failed', error = 'token=abc123'; PRAGMA user_version = 3");
+  db.exec(WITHOUT_TALKS + "UPDATE pages SET status = 'failed', error = 'token=abc123'; PRAGMA user_version = 3");
   db.close();
   const again = openDb(path.join(dir, "wl.db"));
   expect(again.prepare("SELECT status, error FROM pages WHERE book_id = ?").get(book.id)).toEqual({ status: "failed", error: null });

@@ -5,7 +5,7 @@ import { WlError } from "../errors.ts";
 
 const STATUS: Record<string, 401 | 403 | 404 | 409 | 416 | 500> = {
   not_connected: 401, login_expired: 401, forbidden: 403, internal: 500, bad_range: 416, sections_changed: 409, book_file_changed: 409,
-  not_found: 404, book_missing: 404, section_missing: 404, page_missing: 404, book_file_missing: 404, file_missing: 404,
+  not_found: 404, book_missing: 404, section_missing: 404, page_missing: 404, book_file_missing: 404, thread_missing: 404, message_missing: 404, selection_missing: 404, file_missing: 404,
 };
 const BY_CATEGORY = { data: 400, logic: 409, network: 503, model: 503, resource: 503 } as const;
 
