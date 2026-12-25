@@ -4,7 +4,7 @@ The written decision logic of this project's owner. The Codex judge applies it w
 in `codex` mode (see `docs/development.md`). Every judge decision
 cites at least one clause below.
 
-- **Status:** migrated from YK (`362b34d`) on 2026-12-22; **not yet approved by the owner for this project**. Until it is, every stage stays in `human` mode. "YK spec" and "YK ADR" in a source name documents of the YK repository.
+- **Status:** migrated from YK (`362b34d`) on 2026-12-22; **approved by the owner for this project on 2026-12-25**. "YK spec" and "YK ADR" in a source name documents of the YK repository.
 - **Changes:** this file is T0. Only the owner approves edits. New precedents (J-n) are added only
   after the owner approves them.
 - **Format:** each clause is a list item starting with its bold ID and ending with `(source: …)`.

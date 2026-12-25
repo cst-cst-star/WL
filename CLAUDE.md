@@ -96,7 +96,7 @@ the user already knows.
 
 Each feature spec has a `- **Decision mode:**` line naming who decides each stage (brainstorm, spec,
 plan, implement, review): `human` or `codex`. How it works: `docs/development.md`.
-**Every stage stays `human` until the owner has approved `docs/decision-policy.md` for this project.**
+The owner approved `docs/decision-policy.md` on 2026-12-25. A stage is `human` unless the spec's mode line says otherwise.
 
 - **Never edit the mode line** unless the user tells you to; the change takes effect only once committed.
   No line means every stage is `human`.

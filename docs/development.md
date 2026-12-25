@@ -40,7 +40,7 @@ lint 命令包含还没 `git add` 的新文件。如果删了文件但还没提�
 
 ## Codex 审查与决策（可选）
 
-`tools/judge/` 让 Codex 担任 Claude 的审查员，并在书面决策策略（[`docs/decision-policy.md`](decision-policy.md)）约束下替人做 T1 级别的小决定；重要决定和 PR 审批始终由人负责。**目前所有阶段都是 `human`**：policy 从 YK 迁移而来，要等所有者针对本项目批准后才能启用 `codex`。
+`tools/judge/` 让 Codex 担任 Claude 的审查员，并在书面决策策略（[`docs/decision-policy.md`](decision-policy.md)）约束下替人做 T1 级别的小决定；重要决定和 PR 审批始终由人负责。所有者已于 2026-12-25 针对本项目批准 policy；哪个阶段启用 `codex`，由各设计文档的 `Decision mode` 行决定，没写就是 `human`。
 
 模块从 YK 仓库（`362b34d`）复制，不含 replay 评测。代码注释里的 `spec 2026-10-22`、`spec 2026-10-26`、`spec 2026-12-03` 指 YK 仓库 `docs/superpowers/specs/` 下的 judge 设计文档；YK 之后的修复需要手工同步过来。
 
