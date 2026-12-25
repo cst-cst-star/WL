@@ -186,17 +186,19 @@ if (!process.argv.includes("--chat")) {
   console.log(`\n==== 结果\n${results.join("\n")}`);
 }
 
-console.log("\n==== 自己聊\n先写设定，再提问。提问处直接按回车就退出。");
+console.log("\n==== 自己聊\n分两步：先写一次设定，按回车；再写问题，按回车，AI 才会回答。问题空着按回车就退出。");
 const input = createInterface({ input: process.stdin, output: process.stdout });
 const lines = input[Symbol.asyncIterator]();
 const line = async (prompt: string): Promise<string> => {
-  process.stdout.write(prompt);
+  input.setPrompt(prompt);   // written any other way, the terminal draws "> " over it
+  input.prompt();
   const next = await lines.next();
   return next.done ? "" : next.value;
 };
-const setting = (await line("设定（可以空着）：")).trim();
+const setting = (await line("第一步，设定（可以空着）：")).trim();
+console.log(setting ? `设定已记下：${setting}\n现在请提问。` : "没有设定。现在请提问。");
 const history: Message[] = [];
-for (let question = (await line("\n你：")).trim(); question; question = (await line("\n你：")).trim()) {
+for (let question = (await line("你的问题：")).trim(); question; question = (await line("你的问题：")).trim()) {
   const before = history.length;
   try {
     const used = await ask(history, setting, question);
