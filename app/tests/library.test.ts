@@ -227,3 +227,13 @@ test("a full disk while checking a book's file is a storage problem, not a parsi
   db.exec("CREATE TRIGGER full BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
   await expect(store.bookFile(book.id)).rejects.toMatchObject({ category: "resource", code: "store_failed", retryable: false });
 });
+
+test("failure messages stored by an earlier version, which could hold MinerU's own output, are removed", async () => {
+  const { dir, db, store } = library();
+  const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(1))));
+  db.exec("UPDATE pages SET status = 'failed', error = 'token=abc123'; PRAGMA user_version = 3");
+  db.close();
+  const again = openDb(path.join(dir, "wl.db"));
+  expect(again.prepare("SELECT status, error FROM pages WHERE book_id = ?").get(book.id)).toEqual({ status: "failed", error: null });
+  again.close();
+});

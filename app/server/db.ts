@@ -30,6 +30,8 @@ const MIGRATIONS = [
   `ALTER TABLE books DROP COLUMN size;
    ALTER TABLE books DROP COLUMN mtime_ms;
    ALTER TABLE books ADD COLUMN stamp TEXT;`,
+  // Version 2 kept MinerU's own words here, which could hold a download key.
+  "UPDATE pages SET error = NULL;",
 ];
 
 export function openDb(file: string): DatabaseSync {

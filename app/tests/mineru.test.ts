@@ -55,7 +55,7 @@ test("any other failure tells how to see the reason, and shows none of MinerU's 
   const { parse, book } = setup("ValueError: token=abc123 https://host/model?key=abc123");
   const error = await parse(book, 3, 4, never).then(() => null, (e: unknown) => e as Error);
   expect(error).toMatchObject({ code: "mineru_failed" });
-  expect(error?.message).toContain(`parse "${book.path}" -p 3-4`);
+  expect(error?.message).toContain("-p 3-4");
   expect(error?.message).not.toMatch(/abc123|ValueError/);
 });
 
@@ -123,4 +123,16 @@ test("a work folder that cannot be made is a resource problem", async () => {
   const parse = mineruParser({ command: process.execPath, prefixArgs: [FAKE], workDir: path.join(blocked, "tmp") });
   const { book } = setup("ok");
   await expect(parse(book, 1, 1, never)).rejects.toMatchObject({ category: "resource", code: "work_dir", retryable: false });
+});
+
+test("the command offered for copying never contains the file's name, which could hold shell code", async () => {
+  const { parse, book } = setup("ValueError: odd");
+  const error = await parse({ ...book, path: "/books/$(calc) `calc` 'x'.pdf" }, 1, 1, never).then(() => null, (e: unknown) => e as Error);
+  expect(error).toMatchObject({ code: "mineru_failed" });
+  expect(error?.message).not.toMatch(/calc|\$\(/);
+});
+
+test("missing models are recognised when MinerU says more afterwards", async () => {
+  const { parse, book } = setup("FileNotFoundError: model weights not found\nWARNING: worker 1 shut down");
+  await expect(parse(book, 1, 1, never)).rejects.toMatchObject({ category: "resource", code: "mineru_models", retryable: false });
 });

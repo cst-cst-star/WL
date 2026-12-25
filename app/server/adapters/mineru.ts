@@ -27,7 +27,7 @@ export function mineruParser(options: Options): PageParser {
       const output = path.join(dir, "result.json");
       const args = [...options.prefixArgs ?? [], "parse", book.path, "-o", output, "-p", `${first}-${last}`, "--tier", "standard", "-f", "middle_json"];
       await run(options.command, args, options.env ?? process.env, timeoutMs(last - first + 1), signal,
-        `${/\s/.test(options.command) ? `& "${options.command}"` : options.command} parse "${book.path}" -p ${first}-${last} --tier standard -f middle_json -o test.json`);
+        `mineru-kit parse 教材路径 -p ${first}-${last} --tier standard -f middle_json -o test.json`);
       return await readResult(output, first, last);
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -93,16 +93,20 @@ function failure(code: number | null, output: string, command: string): WlError 
   if (/out of memory|OutOfMemory/i.test(output)) {
     return new WlError("resource", "mineru_oom", "显存或内存不足。", { retryable: true });
   }
-  // Only the last line says what went wrong; earlier ones may mention models that loaded well.
-  if (blamesModels(output.trim().split(/\r?\n/).at(-1) ?? "")) {
+  if (blamesModels(output)) {
     return new WlError("resource", "mineru_models", "MinerU 的模型没有下载好。请先在命令行里用 MinerU 单独解析一次这本书的一页，成功后再点“继续解析”。");
   }
-  // MinerU's own words are not shown or stored: they can hold download links with keys. The command shows them.
-  return new WlError("model", "mineru_failed", `MinerU 出错（退出码 ${code ?? "无"}）。想看原因，请在命令行运行：${command}`);
+  // MinerU's own words are not shown or stored: they can hold download links with keys. The command shows them. It leaves
+  // the file's name to the learner, because a name can hold shell code.
+  return new WlError("model", "mineru_failed", `MinerU 出错（退出码 ${code ?? "无"}）。想看原因，请在命令行运行下面的命令，把“教材路径”换成这本书的路径：${command}`);
 }
 
-const blamesModels = (line: string) =>
-  /huggingface|modelscope/i.test(line) || /\b(?:models?|weights?)\b.*(?:not found|missing|not exist)|no such file.*\bmodels?\b/i.test(line);
+/** Looks only at lines that report an error, and the last one: others may mention models that loaded well. */
+function blamesModels(output: string): boolean {
+  const lines = output.trim().split(/\r?\n/);
+  return lines.filter((line, i) => /(?:error|exception)\b/i.test(line) || i === lines.length - 1).some((line) =>
+    /huggingface|modelscope/i.test(line) || /\b(?:models?|weights?)\b.*(?:not found|missing|not exist)|no such file.*\bmodels?\b/i.test(line));
+}
 
 /** MinerU starts helpers of its own, so the whole process tree has to go. */
 function killTree(child: ChildProcess): void {
