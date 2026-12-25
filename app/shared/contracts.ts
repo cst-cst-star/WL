@@ -61,6 +61,15 @@ export type ParseProgress = z.infer<typeof ParseProgress>;
 export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string(), retryable: z.boolean() }) });
 export type ApiError = z.infer<typeof ApiError>;
 
+export const ModelInfo = z.object({ id: z.string(), name: z.string() });
+export type ModelInfo = z.infer<typeof ModelInfo>;
+
+/** `signingIn`: the learner is on the sign-in page. `problem` says, in Chinese, why the last sign-in failed. */
+export const AuthStatus = z.object({
+  connected: z.boolean(), provider: z.string(), model: z.string().nullable(), signingIn: z.boolean(), problem: z.string().nullable(),
+});
+export type AuthStatus = z.infer<typeof AuthStatus>;
+
 /** What the user picked on a page. `image` is a PNG data URL, sent when the text alone would lose something. */
 export const SelectionInput = z.object({
   page: Page, bbox: BBox, blockIds: z.array(z.string()), text: z.string(), image: z.string().startsWith("data:image/png;base64,").nullable(),

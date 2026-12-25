@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
 import { mineruParser } from "./adapters/mineru.ts";
+import { piClient } from "./adapters/pi.ts";
 import { loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import { WlError } from "./errors.ts";
@@ -19,11 +20,12 @@ function main(): void {
   if (!fs.existsSync(path.join(webDir, "index.html"))) {
     throw new WlError("resource", "web_missing", "界面还没有构建，请用 npm start 启动。");
   }
+  const models = piClient({ accountFile: path.join(config.dataDir, "account.json"), provider: config.provider, model: config.model, log: consoleLog });
   const db = openDb(path.join(config.dataDir, "wl.db"));
   const library = new LibraryStore(db);
   const mineru = mineruParser({ command: config.mineruCommand, workDir: path.join(config.dataDir, "tmp") });
   const queue = new ParseQueue({ db, library, parser: pageParser(mineru, (book) => library.bookFile(book.id)), log: consoleLog });
-  const app = createApp({ library, queue, log: consoleLog, webDir });
+  const app = createApp({ library, queue, models, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {
     queue.start();   // only now: a second WL that could not take the port must not touch the first one's pages

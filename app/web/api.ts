@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, Block, Book, ParseProgress, Section, type ManualSection } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, ModelInfo, ParseProgress, Section, type ManualSection } from "../shared/contracts.ts";
 
 /** A request the server refused or could not answer. `message` is ready to show. */
 export class ApiFailure extends Error {
@@ -60,6 +60,11 @@ export const api = {
   sections: (bookId: string) => call(z.array(Section), "GET", `/books/${bookId}/sections`),
   /** `base` is the list the change was made from. */
   saveSections: (bookId: string, base: ManualSection[], sections: ManualSection[]) => call(z.array(Section), "PUT", `/books/${bookId}/sections`, { base, sections }),
+  auth: () => call(AuthStatus, "GET", "/auth"),
+  login: () => call(z.object({ url: z.url({ protocol: /^https$/ }) }), "POST", "/auth/login"),
+  logout: () => call(Nothing, "DELETE", "/auth"),
+  models: () => call(z.array(ModelInfo), "GET", "/models"),
+  selectModel: (id: string) => call(Nothing, "PUT", "/models/selected", { id }),
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
 };
 export type Api = typeof api;

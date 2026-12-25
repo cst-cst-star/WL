@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { Book } from "../shared/contracts.ts";
 import { api } from "./api.ts";
 import { Library } from "./Library.tsx";
+import { Settings } from "./Settings.tsx";
 import { Workspace } from "./Workspace.tsx";
 import "./style.css";
 
@@ -28,7 +29,14 @@ function App() {
     }, leave);
   }, [bookId, book]);
 
-  if (!bookId) return <Library api={api} onOpen={(opened) => { setBook(opened); location.hash = `#/book/${opened.id}`; }} />;
+  if (!bookId) {
+    return (
+      <main className="library">
+        <Library api={api} onOpen={(opened) => { setBook(opened); location.hash = `#/book/${opened.id}`; }} />
+        <Settings api={api} />
+      </main>
+    );
+  }
   if (book?.id !== bookId) return null;
   return <Workspace key={book.id} api={api} book={book} onLeave={() => { location.hash = ""; }} />;
 }

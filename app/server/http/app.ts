@@ -7,6 +7,8 @@ import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import type { Log } from "../log.ts";
 import type { ParseQueue } from "../parsing/queue.ts";
+import type { ModelClient } from "../adapters/pi.ts";
+import { authRoutes } from "./auth.ts";
 import { bookRoutes } from "./books.ts";
 import { errorResponse } from "./respond.ts";
 
@@ -20,7 +22,7 @@ const CONTENT_POLICY = [
   "font-src 'self' data:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
 
-export type Deps = { library: LibraryStore; queue: ParseQueue; log: Log; webDir: string };
+export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; log: Log; webDir: string };
 
 /** The stack without the message it starts with. If the message cannot be cut out for certain, nothing is kept. */
 function framesOf({ stack = "", message }: Error): string {
@@ -44,6 +46,7 @@ export function createApp(deps: Deps): Hono {
   });
 
   app.route("/api", bookRoutes(deps));
+  app.route("/api", authRoutes(deps));
   app.all("/api/*", () => { throw new WlError("data", "not_found", "没有这个接口。"); });
   // Fonts, character maps and decoders PDF.js fetches while drawing; a scanned book cannot be shown without the decoders.
   for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) {

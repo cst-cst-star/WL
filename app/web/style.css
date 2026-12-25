@@ -20,7 +20,7 @@ body { margin: 0; background: var(--sheet); }
 h1, h2, p, ul, figure, pre { margin: 0; padding: 0; }
 ul { list-style: none; }
 
-button, input { font: inherit; font-size: 0.875rem; color: inherit; }
+button, input, select { font: inherit; font-size: 0.875rem; color: inherit; }
 button { border: 1px solid var(--desk-edge); border-radius: 5px; background: var(--paper); padding: 0.2em 0.8em; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--pen); color: var(--pen); }
 button:disabled { opacity: 0.5; cursor: default; }
@@ -29,7 +29,7 @@ button.primary:hover:not(:disabled) { background: #173e90; }
 button.quiet { border: 0; background: none; color: var(--pen); padding: 0 0.4em; }
 button.quiet:hover { text-decoration: underline; }
 button.danger { color: var(--red); }
-input { border: 1px solid var(--desk-edge); border-radius: 5px; background: var(--paper); padding: 0.3em 0.6em; min-width: 0; }
+input, select { border: 1px solid var(--desk-edge); border-radius: 5px; background: var(--paper); padding: 0.3em 0.6em; min-width: 0; }
 :focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }
 
 .row { display: flex; gap: 0.6rem; align-items: center; }
@@ -42,6 +42,9 @@ input { border: 1px solid var(--desk-edge); border-radius: 5px; background: var(
 .library form { display: grid; gap: 0.4rem; }
 .library form .row input { flex: 1; padding-block: 0.5em; }
 .library form .row button { padding-block: 0.5em; }
+.settings { display: grid; gap: 0.5rem; margin-top: 1rem; }
+.settings h2 { font-size: 1.125rem; font-weight: 600; }
+.settings a { color: var(--pen); }
 .books li + li { border-top: 1px solid var(--desk); }
 .books button { width: 100%; display: flex; gap: 1rem; justify-content: space-between; border: 0; border-radius: 0; background: none; padding: 0.8rem 0.2rem; text-align: start; white-space: normal; font-size: 1rem; }
 .books strong { font-weight: 600; }
