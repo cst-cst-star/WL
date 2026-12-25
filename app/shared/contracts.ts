@@ -44,3 +44,12 @@ export const Block = z.object({
 export type Block = z.infer<typeof Block>;
 /** A block as a parser returns it; the program gives it its id when it is stored. */
 export type ParsedBlock = Omit<Block, "id" | "bookId">;
+
+export const PageStatus = z.enum(["pending", "running", "done", "failed"]);
+export type PageStatus = z.infer<typeof PageStatus>;
+
+/** `pages[0]` is page 1. `problem` says, in Chinese, why the book is not being parsed until the user acts. */
+export const ParseProgress = z.object({
+  done: z.number(), failed: z.number(), total: z.number(), running: z.boolean(), problem: z.string().nullable(), pages: z.array(PageStatus),
+});
+export type ParseProgress = z.infer<typeof ParseProgress>;

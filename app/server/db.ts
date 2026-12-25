@@ -13,7 +13,16 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES books(id), title TEXT NOT NULL, level INTEGER NOT NULL,
      ord INTEGER NOT NULL, start_page INTEGER NOT NULL, end_page INTEGER NOT NULL, source TEXT NOT NULL
    ) STRICT;
-   CREATE INDEX sections_by_book ON sections(book_id, source, ord);`,
+   CREATE INDEX sections_by_book ON sections(book_id, source, ord);
+   CREATE TABLE pages (
+     book_id TEXT NOT NULL REFERENCES books(id), page INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+     PRIMARY KEY (book_id, page)
+   ) STRICT;
+   CREATE TABLE blocks (
+     id TEXT PRIMARY KEY, book_id TEXT NOT NULL, page INTEGER NOT NULL, ord INTEGER NOT NULL, type TEXT NOT NULL,
+     bbox TEXT NOT NULL, text TEXT NOT NULL, parser TEXT NOT NULL,
+     UNIQUE (book_id, page, ord), FOREIGN KEY (book_id, page) REFERENCES pages(book_id, page)
+   ) STRICT;`,
 ];
 
 export function openDb(file: string): DatabaseSync {

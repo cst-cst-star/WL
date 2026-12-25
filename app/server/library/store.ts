@@ -40,6 +40,8 @@ export class LibraryStore {
       const id = randomUUID();
       this.#db.prepare("INSERT INTO books VALUES (?, ?, ?, ?, ?, ?, ?)")
         .run(id, path.basename(file, path.extname(file)), file, sha256, pageCount, kind, new Date().toISOString());
+      const addPage = this.#db.prepare("INSERT INTO pages (book_id, page) VALUES (?, ?)");
+      for (let page = 1; page <= pageCount; page++) addPage.run(id, page);
       for (const section of sectionsFromOutline(outline, pageCount)) this.#insert({ ...section, id: randomUUID(), bookId: id });
       return this.getBook(id);
     });
