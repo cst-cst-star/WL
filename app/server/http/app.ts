@@ -22,6 +22,8 @@ const CONTENT_POLICY = [
 
 export type Deps = { library: LibraryStore; queue: ParseQueue; log: Log; webDir: string };
 
+const framesOf = (error: Error) => (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line)).slice(0, 8).join("\n");
+
 export function createApp(deps: Deps): Hono {
   const app = new Hono();
 
@@ -47,8 +49,8 @@ export function createApp(deps: Deps): Hono {
 
   app.onError((error, c) => {
     if (error instanceof WlError) return errorResponse(c, error);
-    // The path pattern, not the address: addresses can hold values the user typed.
-    deps.log("unexpected_error", { method: c.req.method, path: routePath(c), name: error.name, detail: error.stack ?? error.message });
+    // Where it happened, but neither the address nor the message: both can hold what the user typed, or a secret.
+    deps.log("unexpected_error", { method: c.req.method, path: routePath(c), name: error.name, at: framesOf(error) });
     return errorResponse(c, new WlError("logic", "internal", "程序内部错误，详情见运行 WL 的窗口。"));
   });
   return app;

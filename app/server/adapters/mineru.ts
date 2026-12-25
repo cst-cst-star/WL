@@ -22,8 +22,7 @@ type Options = {
 export function mineruParser(options: Options): PageParser {
   const timeoutMs = options.timeoutMs ?? ((pages) => 180_000 + pages * 60_000);
   return async (book, first, last, signal) => {
-    await fs.promises.mkdir(options.workDir, { recursive: true });
-    const dir = await fs.promises.mkdtemp(path.join(options.workDir, "mineru-"));
+    const dir = await makeWorkDir(options.workDir);
     try {
       const output = path.join(dir, "result.json");
       const args = [...options.prefixArgs ?? [], "parse", book.path, "-o", output, "-p", `${first}-${last}`, "--tier", "standard", "-f", "middle_json"];
@@ -33,6 +32,15 @@ export function mineruParser(options: Options): PageParser {
       await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
     }
   };
+}
+
+async function makeWorkDir(parent: string): Promise<string> {
+  try {
+    await fs.promises.mkdir(parent, { recursive: true });
+    return await fs.promises.mkdtemp(path.join(parent, "mineru-"));
+  } catch (cause) {
+    throw new WlError("resource", "work_dir", `不能在 ${parent} 里写临时文件，请检查磁盘空间和文件夹权限。`, { cause });
+  }
 }
 
 async function readResult(file: string, first: number, last: number): Promise<ParsedBlock[]> {
@@ -84,7 +92,11 @@ function failure(code: number | null, output: string): WlError {
   if (/out of memory|OutOfMemory/i.test(output)) {
     return new WlError("resource", "mineru_oom", "显存或内存不足。", { retryable: true });
   }
-  const lastLine = output.trim().split(/\r?\n/).at(-1)?.slice(0, 300) || "没有输出";
+  if (/huggingface|modelscope|model\b.*\bnot (?:found|exist)|weights/i.test(output)) {
+    return new WlError("resource", "mineru_models", "MinerU 的模型没有下载好。请先在命令行里用 MinerU 单独解析一次这本书的一页，成功后再点“继续解析”。");
+  }
+  // Links are left out: a download link can carry an access key.
+  const lastLine = output.trim().split(/\r?\n/).at(-1)?.replace(/\w+:\/\/\S+/g, "[网址]").slice(0, 300) || "没有输出";
   return new WlError("model", "mineru_failed", `MinerU 出错（退出码 ${code ?? "无"}）：${lastLine}`);
 }
 

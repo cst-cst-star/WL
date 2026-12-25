@@ -6,10 +6,10 @@ import { ManualSection } from "../../shared/contracts.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import type { ParseQueue } from "../parsing/queue.ts";
-import { check, readBody } from "./respond.ts";
+import { check, errorResponse, readBody } from "./respond.ts";
 
 const ImportBody = z.object({ path: z.string() });
-const SectionsBody = z.object({ sections: z.array(ManualSection).max(2000) });
+const SectionsBody = z.object({ base: z.array(ManualSection), sections: z.array(ManualSection) });
 const PageNumber = z.coerce.number().int().min(1);
 const PageRange = z.object({ first: PageNumber, last: PageNumber });
 
@@ -21,11 +21,12 @@ export function bookRoutes({ library, queue }: { library: LibraryStore; queue: P
       queue.resume(book.id);   // a book imported again from a new place may have been paused
       return c.json(book, 201);
     })
-    .get("/books/:id/file", (c) => sendFile(c, library.getBook(c.req.param("id")).path))
+    .get("/books/:id/file", async (c) => sendFile(c, await library.bookFile(c.req.param("id"))))
     .get("/books/:id/sections", (c) => c.json(library.listSections(c.req.param("id"))))
     .put("/books/:id/sections", async (c) => {
       const id = c.req.param("id");
-      library.replaceManualSections(id, (await readBody(c, SectionsBody)).sections);
+      const { base, sections } = await readBody(c, SectionsBody);
+      library.replaceManualSections(id, base, sections);
       return c.json(library.listSections(id));
     })
     .get("/books/:id/progress", (c) => c.json(queue.progress(c.req.param("id"))))
@@ -49,12 +50,13 @@ export function bookRoutes({ library, queue }: { library: LibraryStore; queue: P
 
 /** Sends a PDF, or the part the viewer asked for: a scanned book is too large to load whole. */
 async function sendFile(c: Context, file: string): Promise<Response> {
-  const stat = await fs.promises.stat(file).catch(() => null);
-  if (!stat?.isFile()) throw new WlError("data", "file_missing", `找不到教材文件：${file}。如果移动过它，请从新位置重新导入一次，进度会保留。`);
-  const size = stat.size;
+  const { size } = await fs.promises.stat(file);
   const headers = { "accept-ranges": "bytes", "content-type": "application/pdf", "cache-control": "no-cache" };
   const range = parseRange(c.req.header("range"), size);
-  if (range === "invalid") return c.body(null, 416, { "content-range": `bytes */${size}` });
+  if (range === "invalid") {
+    c.header("content-range", `bytes */${size}`);
+    return errorResponse(c, new WlError("data", "bad_range", "请求的范围超出了文件。"));
+  }
   const { start, end } = range ?? { start: 0, end: size - 1 };
   const body = Readable.toWeb(fs.createReadStream(file, { start, end })) as ReadableStream;
   return c.body(body, range ? 206 : 200, {

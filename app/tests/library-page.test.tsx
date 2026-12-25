@@ -46,7 +46,7 @@ test("sections can be opened; the user's own ones can be added starting at the p
   await userEvent.clear(screen.getByLabelText("结束页"));
   await userEvent.type(screen.getByLabelText("结束页"), "20");
   await userEvent.click(screen.getByRole("button", { name: "保存" }));
-  expect(onSave).toHaveBeenCalledWith([{ id: "m1", title: "第1讲", startPage: 1, endPage: 9 }, { title: "第2讲", startPage: 12, endPage: 20 }]);
+  expect(onSave).toHaveBeenCalledWith([{ id: "m1", title: "第1讲", startPage: 1, endPage: 9 }], [{ id: "m1", title: "第1讲", startPage: 1, endPage: 9 }, { title: "第2讲", startPage: 12, endPage: 20 }]);
 });
 
 test("an existing section of the user's is edited in place, and a refused change is explained", async () => {
@@ -55,7 +55,7 @@ test("an existing section of the user's is edited in place, and a refused change
   await userEvent.click(screen.getByRole("button", { name: "修改 第1讲" }));
   await userEvent.type(screen.getByLabelText("标题"), " 函数");
   await userEvent.click(screen.getByRole("button", { name: "保存" }));
-  expect(onSave).toHaveBeenCalledWith([{ id: "m1", title: "第1讲 函数", startPage: 1, endPage: 9 }]);
+  expect(onSave).toHaveBeenCalledWith([{ id: "m1", title: "第1讲", startPage: 1, endPage: 9 }], [{ id: "m1", title: "第1讲 函数", startPage: 1, endPage: 9 }]);
   expect((await screen.findByRole("alert")).textContent).toBe("页码不对");
   expect(screen.getByLabelText<HTMLInputElement>("标题").value).toBe("第1讲 函数");
 });

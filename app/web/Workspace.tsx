@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Book, ParseProgress, Section, SelectionInput } from "../shared/contracts.ts";
-import { messageOf, type Api } from "./api.ts";
+import { ApiFailure, messageOf, type Api } from "./api.ts";
 import { Contents } from "./Contents.tsx";
 import { openPdf, type PdfSource } from "./pdf.ts";
 import { Reader } from "./Reader.tsx";
@@ -13,14 +13,16 @@ const POLL_MS = 2000;
 export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeave: () => void }) {
   const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [sections, setSections] = useState<Section[]>([]);
+  const [sections, setSections] = useState<Section[] | null>(null);
+  const [sectionsProblem, setSectionsProblem] = useState<string | null>(null);
+  const [sectionsRound, setSectionsRound] = useState(0);
   const [openId, setOpenId] = useState(() => recall(`section:${book.id}`));
   const [showContents, setShowContents] = useState(openId === null);
   const [target, setTarget] = useState(() => ({ page: Math.min(book.pageCount, Number(recall(`page:${book.id}`)) || 1) }));
   const [page, setPage] = useState(target.page);
   const [selection, setSelection] = useState<SelectionInput | null>(null);
-  const { progress, refresh } = useProgress(api, book.id);
-  const open = sections.find((section) => section.id === openId) ?? null;
+  const { progress, trouble, refresh } = useProgress(api, book.id);
+  const open = sections?.find((section) => section.id === openId) ?? null;
 
   useEffect(() => {
     let current = true;
@@ -30,12 +32,21 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
       source = opened;
       setPdf(opened);
     }, () => { if (current) setProblem("打不开这本教材。如果移动过文件，请回到书架，从新位置重新导入一次，进度会保留。"); });
-    api.sections(book.id).then((found) => { if (current) setSections(found); }, (error: unknown) => { if (current) setProblem(messageOf(error)); });
     return () => {
       current = false;
       void source?.close();
     };
   }, [api, book.id]);
+
+  useEffect(() => {
+    let current = true;
+    api.sections(book.id).then((found) => {
+      if (!current) return;
+      setSections(found);
+      setSectionsProblem(null);
+    }, (error: unknown) => { if (current) setSectionsProblem(messageOf(error)); });
+    return () => { current = false; };
+  }, [api, book.id, sectionsRound]);
 
   const loadBlocks = useCallback((n: number) => api.blocks(book.id, n, n), [api, book.id]);
   const act = (work: Promise<unknown>) => void work.then(refresh, (error: unknown) => setProblem(messageOf(error)));
@@ -61,7 +72,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
       <header className="top">
         <button type="button" onClick={onLeave}>书架</button>
         <strong className="book-title">{book.title}</strong>
-        <ParseStatus progress={progress} onResume={() => act(api.resume(book.id))} />
+        <ParseStatus progress={progress} trouble={trouble} onResume={() => act(api.resume(book.id))} />
       </header>
       {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
       <Split left={pdf
@@ -74,10 +85,15 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
             <h2>{open?.title ?? "选一节开始"}</h2>
             <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
           </div>
-          {showContents
+          {showContents && !sections && (
+            <div className="study-body">{sectionsProblem
+              ? <p role="alert" className="problem">{sectionsProblem} <button type="button" onClick={() => setSectionsRound((n) => n + 1)}>重新读取目录</button></p>
+              : <p className="hint">正在读取目录</p>}</div>
+          )}
+          {showContents && sections
             ? <Contents book={book} sections={sections} openId={openId} page={page} onOpen={openSection}
-                onSave={async (list) => setSections(await api.saveSections(book.id, list))} />
-            : <div className="study-body">{selection
+                onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
+            : !showContents && <div className="study-body">{selection
                 ? <SelectionCard selection={selection} onClear={() => setSelection(null)} />
                 : <p className="hint">在左边选中一段文字、一个公式或一块区域，这里会显示 AI 将收到的内容。</p>}</div>}
         </section>} />
@@ -85,35 +101,40 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   );
 }
 
-function ParseStatus({ progress, onResume }: { progress: ParseProgress | null; onResume: () => void }) {
+function ParseStatus({ progress, trouble, onResume }: { progress: ParseProgress | null; trouble: string | null; onResume: () => void }) {
+  if (trouble) return <p className="parse problem" role="status">{trouble}</p>;
   if (!progress) return null;
-  const { done, failed, total, problem } = progress;
+  const { done, failed, total, problem, failure } = progress;
   if (problem) return <p className="parse problem" role="status">{problem} <button type="button" onClick={onResume}>继续解析</button></p>;
   if (done === total) return null;
   return (
     <p className="parse" role="status">
       {done + failed < total && <progress value={done + failed} max={total} aria-label="解析进度" />}
-      已解析 {done} / {total} 页{failed > 0 && <>，{failed} 页失败 <button type="button" onClick={onResume}>重新解析</button></>}
+      已解析 {done} / {total} 页{failed > 0 && <>，{failed} 页失败{failure && `（${failure}）`} <button type="button" onClick={onResume}>重新解析</button></>}
     </p>
   );
 }
 
-/** Asks for progress every two seconds until there is nothing left to parse. */
+/** Asks for progress every two seconds until there is nothing left to parse, or an answer that asking again cannot change. */
 function useProgress(api: Api, bookId: string) {
   const [progress, setProgress] = useState<ParseProgress | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
     let timer: number | undefined;
     let current = true;
     const ask = async () => {
-      let again = true;
+      let again: boolean;
       try {
         const now = await api.progress(bookId);
         if (!current) return;
         setProgress(now);
+        setTrouble(null);
         again = now.running || (!now.problem && now.done + now.failed < now.total);
-      } catch {
-        // WL may be restarting; the next round tells.
+      } catch (error) {
+        if (!current) return;
+        setTrouble(messageOf(error));
+        again = error instanceof ApiFailure && error.retryable;   // WL may be restarting
       }
       if (current && again) timer = window.setTimeout(() => void ask(), POLL_MS);
     };
@@ -123,7 +144,7 @@ function useProgress(api: Api, bookId: string) {
       window.clearTimeout(timer);
     };
   }, [api, bookId, round]);
-  return { progress, refresh: useCallback(() => setRound((n) => n + 1), []) };
+  return { progress, trouble, refresh: useCallback(() => setRound((n) => n + 1), []) };
 }
 
 function Split({ left, right }: { left: ReactNode; right: ReactNode }) {

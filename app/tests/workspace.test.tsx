@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
-import type { Api } from "../web/api.ts";
+import { ApiFailure, type Api } from "../web/api.ts";
 import type { PdfSource } from "../web/pdf.ts";
 import { Workspace } from "../web/Workspace.tsx";
 
@@ -15,11 +15,11 @@ vi.mock("../web/pdf.ts", () => ({ openPdf: () => Promise.resolve(pdf) }));
 const BOOK: Book = { id: "b", title: "书", path: "/x.pdf", sha256: "", pageCount: 3, kind: "scanned" };
 const SECTION: Section = { id: "s", bookId: "b", title: "4.2 寻址方式", level: 1, order: 0, startPage: 2, endPage: 3, source: "outline" };
 
-function setup(change: Partial<ParseProgress> = {}) {
-  const progress: ParseProgress = { done: 3, failed: 0, total: 3, running: false, problem: null, pages: ["done", "done", "done"], ...change };
+function setup(change: Partial<ParseProgress> = {}, replace: Partial<Api> = {}) {
+  const progress: ParseProgress = { done: 3, failed: 0, total: 3, running: false, problem: null, failure: null, pages: ["done", "done", "done"], ...change };
   const calls = { openSection: vi.fn(() => Promise.resolve(undefined)), resume: vi.fn(() => Promise.resolve(undefined)) };
   const api = {
-    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]),
+    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]), ...replace,
   } as unknown as Api;
   render(<Workspace api={api} book={BOOK} onLeave={() => {}} />);
   return calls;
@@ -60,4 +60,35 @@ test("a paused book says why and can be continued", async () => {
   await screen.findByText(/没有找到 MinerU/);
   fireEvent.click(screen.getByRole("button", { name: "继续解析" }));
   await waitFor(() => expect(resume).toHaveBeenCalledWith("b"));
+});
+
+test("sections that could not be loaded are not shown as none, and cannot be edited until they are", async () => {
+  const sections = vi.fn<Api["sections"]>().mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue([SECTION]);
+  setup({}, { sections });
+  await screen.findByText("连不上 WL。");
+  expect(screen.queryByRole("button", { name: "添加一节" })).toBeNull();
+  expect(screen.queryByText(/没有书签目录/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取目录" }));
+  await screen.findByRole("button", { name: /4\.2 寻址方式/ });
+  expect(screen.getByRole("button", { name: "添加一节" })).toBeTruthy();
+});
+
+test("progress stops asking after an error that will not go away, and says so", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const progress = vi.fn(() => Promise.reject(new ApiFailure("book_missing", "找不到这本书。", false)));
+  setup({}, { progress });
+  await screen.findByText(/找不到这本书/);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(progress).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
+});
+
+test("progress keeps asking through a short interruption", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const progress = vi.fn<Api["progress"]>().mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true))
+    .mockResolvedValue({ done: 1, failed: 0, total: 3, running: true, problem: null, failure: null, pages: ["done", "running", "pending"] });
+  setup({}, { progress });
+  await vi.advanceTimersByTimeAsync(2_500);
+  await screen.findByText(/已解析 1 \/ 3 页/);
+  vi.useRealTimers();
 });

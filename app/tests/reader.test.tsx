@@ -14,9 +14,9 @@ const BLOCKS: Block[] = [
 ];
 
 const progress = (status: PageStatus = "done"): ParseProgress =>
-  ({ done: 0, failed: 0, total: 40, running: false, problem: null, pages: Array.from({ length: 40 }, () => status) });
+  ({ done: 0, failed: 0, total: 40, running: false, problem: null, failure: null, pages: Array.from({ length: 40 }, () => status) });
 
-function setup(status: PageStatus = "done") {
+function setup(status: PageStatus = "done", kind: Book["kind"] = "scanned") {
   const pdf: PdfSource = {
     pageCount: 40, size: () => Promise.resolve({ width: 600, height: 800 }),
     render: vi.fn(() => Promise.resolve()), textLayer: vi.fn(() => Promise.resolve()),
@@ -25,7 +25,7 @@ function setup(status: PageStatus = "done") {
   const onSelect = vi.fn();
   const onRetry = vi.fn();
   const loadBlocks = vi.fn((page: number) => Promise.resolve(page === 1 ? BLOCKS : []));
-  const view = render(<Reader book={BOOK} pdf={pdf} progress={progress(status)} selection={null} target={{ page: 1 }}
+  const view = render(<Reader book={{ ...BOOK, kind }} pdf={pdf} progress={progress(status)} selection={null} target={{ page: 1 }}
     loadBlocks={loadBlocks} onSelect={onSelect} onPageChange={() => {}} onRetry={onRetry} />);
   const page = () => screen.getByRole("group", { name: "第 1 页" });
   // Each page is 1000 × 1000 px at the origin, so 0.5 on the page is 500 px.
@@ -117,4 +117,48 @@ test("a failed page offers a retry", () => {
   const { onRetry } = setup("failed");
   fireEvent.click(screen.getAllByRole("button", { name: "重新解析这一页" })[0]!);
   expect(onRetry).toHaveBeenCalledWith(1);
+});
+
+test("every page in view is drawn, however many fit", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(3000);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(328);   // 300 px wide pages, 400 px high
+  const { pdf } = setup();
+  await waitFor(() => {
+    const drawn = new Set(vi.mocked(pdf.render).mock.calls.map(([page]) => page));
+    expect([...drawn].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+});
+
+test("when a page's paragraphs cannot be loaded, it says so and can try again", async () => {
+  const { loadBlocks } = setup();
+  await ready();
+  cleanup();
+  loadBlocks.mockClear();
+  const failing = vi.fn(() => Promise.reject(new Error("offline")));
+  const pdf = { pageCount: 1, size: () => Promise.resolve({ width: 600, height: 800 }), render: () => Promise.resolve(), textLayer: () => Promise.resolve(), capture: () => Promise.resolve(PNG), close: () => Promise.resolve() };
+  render(<Reader book={{ ...BOOK, pageCount: 1 }} pdf={pdf} progress={progress()} selection={null} target={{ page: 1 }}
+    loadBlocks={failing} onSelect={() => {}} onPageChange={() => {}} onRetry={() => {}} />);
+  const again = await screen.findByRole("button", { name: "重新读取这一页的文字" });
+  failing.mockImplementation(() => Promise.resolve(BLOCKS) as never);
+  fireEvent.click(again);
+  await ready();
+  expect(screen.queryByRole("button", { name: "重新读取这一页的文字" })).toBeNull();
+});
+
+test("in a PDF with embedded text, dragging marks words, and the switch turns dragging into boxing", async () => {
+  const { drag, onSelect, pdf } = setup("done", "text");
+  await ready();
+  const layer = document.querySelector(".textLayer")!;
+  layer.append(Object.assign(document.createElement("span"), { textContent: "reads memory twice" }));
+  const words = document.createRange();
+  words.setStart(layer.firstChild!.firstChild!, 6);
+  words.setEnd(layer.firstChild!.firstChild!, 12);
+  Range.prototype.getClientRects = () => [new DOMRect(200, 120, 300, 40)] as unknown as DOMRectList;
+  window.getSelection()!.addRange(words);
+  drag([0.2, 0.14], [0.5, 0.14]);
+  await waitFor(() => expect(onSelect).toHaveBeenCalledWith({ page: 1, bbox: [0.2, 0.12, 0.5, 0.16], blockIds: ["t"], text: "memory", image: null }));
+  expect(pdf.capture).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "框选" }));
+  drag([0.05, 0.05], [0.95, 0.25]);
+  await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ blockIds: ["t"], image: PNG })));
 });

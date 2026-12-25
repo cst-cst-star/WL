@@ -1,11 +1,20 @@
 import react from "@vitejs/plugin-react";
+import type { ProxyOptions } from "vite";
 import { defineConfig } from "vitest/config";
+import { SERVER, trustedOrigin } from "./dev-proxy.ts";
 
-// The server accepts only its own address, so the development server passes requests on under that address.
-const SERVER = { target: "http://127.0.0.1:4870", changeOrigin: true, headers: { origin: "http://127.0.0.1:4870" } };
+const toServer: ProxyOptions = {
+  target: SERVER, changeOrigin: true,
+  configure: (proxy) => {
+    proxy.on("proxyReq", (request, incoming) => {
+      const origin = trustedOrigin(incoming.headers.origin);
+      if (origin !== undefined) request.setHeader("origin", origin);
+    });
+  },
+};
 
 export default defineConfig({
   plugins: [react()],
-  server: { host: "127.0.0.1", port: 5173, proxy: { "/api": SERVER, "/pdfjs": SERVER } },
+  server: { host: "127.0.0.1", port: 5173, strictPort: true, proxy: { "/api": toServer, "/pdfjs": toServer } },
   test: { include: ["tests/**/*.test.{ts,tsx}"], environment: "node" },
 });

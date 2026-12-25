@@ -3,13 +3,14 @@ import type { z } from "zod";
 import type { ApiError } from "../../shared/contracts.ts";
 import { WlError } from "../errors.ts";
 
-const NOT_FOUND = /_missing$/;
+const STATUS: Record<string, 403 | 404 | 409 | 416 | 500> = {
+  forbidden: 403, internal: 500, bad_range: 416, sections_changed: 409, book_file_changed: 409,
+  not_found: 404, book_missing: 404, section_missing: 404, page_missing: 404, book_file_missing: 404, file_missing: 404,
+};
+const BY_CATEGORY = { data: 400, logic: 409, network: 503, model: 503, resource: 503 } as const;
 
 export function errorResponse(c: Context, error: WlError): Response {
-  const status = error.code === "forbidden" ? 403
-    : error.category === "data" ? (NOT_FOUND.test(error.code) || error.code === "not_found" ? 404 : 400)
-    : error.code === "internal" ? 500
-    : error.category === "logic" ? 409 : 503;
+  const status = STATUS[error.code] ?? BY_CATEGORY[error.category];
   const body: ApiError = { error: { code: error.code, message: error.message, retryable: error.retryable } };
   return c.json(body, status);
 }

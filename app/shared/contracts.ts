@@ -48,9 +48,13 @@ export type ParsedBlock = Omit<Block, "id" | "bookId">;
 export const PageStatus = z.enum(["pending", "running", "done", "failed"]);
 export type PageStatus = z.infer<typeof PageStatus>;
 
-/** `pages[0]` is page 1. `problem` says, in Chinese, why the book is not being parsed until the user acts. */
+/**
+ * `pages[0]` is page 1. `problem` says, in Chinese, why the book is not being parsed until the user acts; `failure` is
+ * the reason of the first failed page.
+ */
 export const ParseProgress = z.object({
-  done: z.number(), failed: z.number(), total: z.number(), running: z.boolean(), problem: z.string().nullable(), pages: z.array(PageStatus),
+  done: z.number(), failed: z.number(), total: z.number(), running: z.boolean(), problem: z.string().nullable(), failure: z.string().nullable(),
+  pages: z.array(PageStatus),
 });
 export type ParseProgress = z.infer<typeof ParseProgress>;
 

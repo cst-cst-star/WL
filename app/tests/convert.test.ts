@@ -105,3 +105,8 @@ test("another column and a much larger heading start new blocks", () => {
 test("a bare page number at the edge of the page is margin", () => {
   expect(blocksFromLines([line("12", 0.95), line("12", 0.5)], 1).map((b) => b.type)).toEqual(["margin", "text"]);
 });
+
+test("labels read out of a drawing are not passed off as its caption", () => {
+  const [block] = convert({ type: "image", content: [{ type: "image_body", content: "CPU 主存 EA" }, { type: "image_caption", content: [text("图4.5")] }] });
+  expect(block!.text).toBe("图4.5");
+});

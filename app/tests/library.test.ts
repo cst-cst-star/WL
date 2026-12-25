@@ -11,6 +11,10 @@ import { tempDir, writeFile } from "./fixtures/temp.ts";
 const PROSE = { lines: ["Indirect addressing reads memory twice.", "The first read returns the address."] };
 const prose = (n: number): FakePage[] => Array.from({ length: n }, () => PROSE);
 
+/** The user's sections as a page would have loaded them. */
+const own = (store: LibraryStore, bookId: string) => store.listSections(bookId).filter((s) => s.source === "manual")
+  .map(({ id, title, startPage, endPage }) => ({ id, title, startPage, endPage }));
+
 function library(dir = tempDir()) {
   const db = openDb(path.join(dir, "wl.db"));
   onTestFinished(() => { if (db.isOpen) db.close(); });
@@ -108,10 +112,10 @@ test.each([
 test("manual sections replace the earlier manual ones and keep their ids when given", async () => {
   const { dir, store } = library();
   const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(5))));
-  const [one, two] = store.replaceManualSections(book.id, [
+  const [one, two] = store.replaceManualSections(book.id, [], [
     { title: "第二讲", startPage: 3, endPage: 5 }, { title: "第一讲", startPage: 1, endPage: 3 }]);
   expect([one!.title, two!.title]).toEqual(["第一讲", "第二讲"]);
-  const after = store.replaceManualSections(book.id, [{ id: two!.id, title: "第 2 讲", startPage: 3, endPage: 4 }]);
+  const after = store.replaceManualSections(book.id, own(store, book.id), [{ id: two!.id, title: "第 2 讲", startPage: 3, endPage: 4 }]);
   expect(after).toMatchObject([{ id: two!.id, title: "第 2 讲", endPage: 4, source: "manual" }]);
   expect(store.listSections(book.id)).toEqual(after);
 });
@@ -119,7 +123,7 @@ test("manual sections replace the earlier manual ones and keep their ids when gi
 test("editing manual sections leaves bookmark sections alone", async () => {
   const { dir, store } = library();
   const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(2), [{ title: "书签", page: 1 }])));
-  store.replaceManualSections(book.id, [{ title: "手动", startPage: 1, endPage: 1 }]);
+  store.replaceManualSections(book.id, [], [{ title: "手动", startPage: 1, endPage: 1 }]);
   expect(store.listSections(book.id).map((s) => s.title)).toEqual(["书签", "手动"]);
 });
 
@@ -132,8 +136,8 @@ test.each([
 ])("a manual section that is %s is refused and the old ones stay", async (_name, bad) => {
   const { dir, store } = library();
   const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(5))));
-  const before = store.replaceManualSections(book.id, [{ title: "旧", startPage: 1, endPage: 2 }]);
-  expect(() => store.replaceManualSections(book.id, [{ title: "新", startPage: 1, endPage: 1 }, bad]))
+  const before = store.replaceManualSections(book.id, [], [{ title: "旧", startPage: 1, endPage: 2 }]);
+  expect(() => store.replaceManualSections(book.id, own(store, book.id), [{ title: "新", startPage: 1, endPage: 1 }, bad]))
     .toThrow(expect.objectContaining({ code: "bad_section" }));
   expect(store.listSections(book.id)).toEqual(before);
 });
@@ -155,4 +159,50 @@ test("the database reopens with its content, and one from a newer WL is refused"
   again.close();
   expect(() => openDb(path.join(dir, "wl.db"))).toThrow(expect.objectContaining({ code: "db_too_new" }));
   expect(fs.existsSync(path.join(dir, "wl.db"))).toBe(true);
+});
+
+test("a change based on an old list is refused instead of deleting what another tab added", async () => {
+  const { dir, store } = library();
+  const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(5))));
+  store.replaceManualSections(book.id, [], [{ title: "一", startPage: 1, endPage: 2 }]);
+  const seen = own(store, book.id);
+  store.replaceManualSections(book.id, seen, [...seen, { title: "二", startPage: 3, endPage: 4 }]);
+  const now = store.listSections(book.id);
+  expect(() => store.replaceManualSections(book.id, seen, [{ ...seen[0]!, title: "改" }])).toThrow(expect.objectContaining({ code: "sections_changed" }));
+  expect(store.listSections(book.id)).toEqual(now);
+});
+
+test("a book is not read from a file that was replaced by another edition", async () => {
+  const { dir, store } = library();
+  const file = writeFile(dir, "a.pdf", makePdf(prose(1)));
+  const old = await store.importBook(file);
+  expect(await store.bookFile(old.id)).toBe(file);
+  writeFile(dir, "a.pdf", makePdf(prose(2)));
+  await expect(store.bookFile(old.id)).rejects.toMatchObject({ category: "resource", code: "book_file_changed", retryable: false });
+  const revised = await store.importBook(file);
+  expect(revised.id).not.toBe(old.id);
+  expect(await store.bookFile(revised.id)).toBe(file);
+  await expect(store.bookFile(old.id)).rejects.toMatchObject({ code: "book_file_changed" });
+  fs.rmSync(file);
+  await expect(store.bookFile(old.id)).rejects.toMatchObject({ category: "resource", code: "book_file_missing" });
+});
+
+test("a file that was only touched, not changed, is still the book", async () => {
+  const { dir, store } = library();
+  const file = writeFile(dir, "a.pdf", makePdf(prose(1)));
+  const book = await store.importBook(file);
+  fs.utimesSync(file, new Date(0), new Date(0));
+  expect(await store.bookFile(book.id)).toBe(file);
+});
+
+test("a database from the first trial version is upgraded with its content", async () => {
+  const { dir, db, store } = library();
+  const book = await store.importBook(writeFile(dir, "a.pdf", makePdf(prose(1))));
+  db.exec("ALTER TABLE books DROP COLUMN size; ALTER TABLE books DROP COLUMN mtime_ms; ALTER TABLE pages DROP COLUMN error; PRAGMA user_version = 1");
+  db.close();
+  const again = openDb(path.join(dir, "wl.db"));
+  const upgraded = new LibraryStore(again);
+  expect(await upgraded.bookFile(book.id)).toBe(book.path);
+  expect(upgraded.listBooks()).toEqual([book]);
+  again.close();
 });

@@ -85,6 +85,7 @@ test("the file is served in ranges", async () => {
   expect(whole.body).toEqual(bytes);
   for (const bad of [`bytes=${bytes.length}-`, "bytes=9-2", "bytes=-0"]) {
     const refused = await body(bad);
+    expect(JSON.parse(refused.body.toString())).toMatchObject({ error: { code: "bad_range" } });
     expect([bad, refused.status, refused.headers.get("content-range")]).toEqual([bad, 416, `bytes */${bytes.length}`]);
   }
 });
@@ -95,19 +96,21 @@ test("a book whose file is gone says so", async () => {
   fs.rmSync(pdf);
   const response = await get(`/api/books/${id}/file`);
   expect(response.status).toBe(404);
-  expect(await response.json()).toMatchObject({ error: { code: "file_missing" } });
+  expect(await response.json()).toMatchObject({ error: { code: "book_file_missing" } });
 });
 
 test("sections are read, replaced and opened", async () => {
   const { get, send, importBook } = setup();
   const { id } = await importBook();
-  const saved = await send("PUT", `/api/books/${id}/sections`, { sections: [{ title: "二", startPage: 2, endPage: 2 }] });
+  const saved = await send("PUT", `/api/books/${id}/sections`, { base: [], sections: [{ title: "二", startPage: 2, endPage: 2 }] });
   expect(saved.status).toBe(200);
   const sections = await saved.json() as Section[];
   expect(sections.map((s) => s.title)).toEqual(["一", "二"]);
   expect(await (await get(`/api/books/${id}/sections`)).json()).toEqual(sections);
   expect((await send("POST", `/api/sections/${sections[1]!.id}/open`)).status).toBe(204);
-  expect((await send("PUT", `/api/books/${id}/sections`, { sections: [{ title: "x", startPage: 9, endPage: 9 }] })).status).toBe(400);
+  expect((await send("PUT", `/api/books/${id}/sections`, { base: sections.slice(1), sections: [{ title: "x", startPage: 9, endPage: 9 }] })).status).toBe(400);
+  const stale = await send("PUT", `/api/books/${id}/sections`, { base: [], sections: [] });
+  expect([stale.status, await stale.json()]).toMatchObject([409, { error: { code: "sections_changed" } }]);
 });
 
 test("retry and resume reach the queue", async () => {
@@ -151,6 +154,8 @@ test("an unexpected failure shows no details and is logged", async () => {
   expect(JSON.parse(body)).toMatchObject({ error: { code: "internal", retryable: false } });
   expect(body).not.toMatch(/secret|\/home|TypeError/);
   expect(logged.join()).toContain("TypeError");
+  expect(logged.join()).toContain("http-books.test.ts");   // where it happened
+  expect(logged.join()).not.toMatch(/secret detail/);
 });
 
 test("the files PDF.js needs are served, and nothing else from its package", async () => {

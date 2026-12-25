@@ -7,8 +7,8 @@ type Props = {
   /** The page being read, offered as the start of a new section. */
   page: number;
   onOpen: (section: Section) => void;
-  /** Takes the user's whole own list; rejects with the reason when it is refused. */
-  onSave: (sections: ManualSection[]) => Promise<void>;
+  /** Takes the user's whole own list and the one it was made from; rejects with the reason when it is refused. */
+  onSave: (base: ManualSection[], sections: ManualSection[]) => Promise<void>;
 };
 type Draft = { id?: string; title: string; startPage: string; endPage: string };
 
@@ -20,7 +20,7 @@ export function Contents({ book, sections, openId, page, onOpen, onSave }: Props
   const save = async (list: ManualSection[]) => {
     setProblem(null);
     try {
-      await onSave(list);
+      await onSave(own, list);
       setDraft(null);
     } catch (error) {
       setProblem(messageOf(error));

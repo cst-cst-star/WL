@@ -28,7 +28,7 @@ export class LibraryStore {
     const sha256 = await hashFile(file);
     const known = this.#db.prepare("SELECT id FROM books WHERE sha256 = ?").get(sha256);
     if (known) {
-      this.#db.prepare("UPDATE books SET path = ? WHERE sha256 = ?").run(file, sha256);
+      this.#db.prepare("UPDATE books SET path = ?, size = ?, mtime_ms = ? WHERE sha256 = ?").run(file, stat.size, stat.mtimeMs, sha256);
       return this.getBook(String(known.id));
     }
 
@@ -38,8 +38,8 @@ export class LibraryStore {
       const existing = this.#db.prepare("SELECT id FROM books WHERE sha256 = ?").get(sha256);
       if (existing) return this.getBook(String(existing.id));
       const id = randomUUID();
-      this.#db.prepare("INSERT INTO books VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(id, path.basename(file, path.extname(file)), file, sha256, pageCount, kind, new Date().toISOString());
+      this.#db.prepare("INSERT INTO books (id, title, path, sha256, page_count, kind, added_at, size, mtime_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(id, path.basename(file, path.extname(file)), file, sha256, pageCount, kind, new Date().toISOString(), stat.size, stat.mtimeMs);
       const addPage = this.#db.prepare("INSERT INTO pages (book_id, page) VALUES (?, ?)");
       for (let page = 1; page <= pageCount; page++) addPage.run(id, page);
       for (const section of sectionsFromOutline(outline, pageCount)) this.#insert({ ...section, id: randomUUID(), bookId: id });
@@ -57,6 +57,25 @@ export class LibraryStore {
     return Book.parse(row);
   }
 
+  /**
+   * The path to read a book from. Its blocks and sections belong to one exact file, so another edition saved under the
+   * same name is refused.
+   */
+  async bookFile(id: string): Promise<string> {
+    const { path: file, sha256 } = this.getBook(id);
+    const stat = await fs.promises.stat(file).catch(() => null);
+    if (!stat?.isFile()) {
+      throw new WlError("resource", "book_file_missing", `找不到教材文件：${file}。如果移动过它，请从新位置重新导入一次，进度会保留。`);
+    }
+    const seen = this.#db.prepare("SELECT size, mtime_ms FROM books WHERE id = ?").get(id);
+    if (seen?.size === stat.size && seen.mtime_ms === stat.mtimeMs) return file;
+    if (await hashFile(file) !== sha256) {
+      throw new WlError("resource", "book_file_changed", `这个位置的文件已经换成了另一个版本：${file}。请把原来的文件放回去；要读新版本，请重新导入，它会成为另一本书。`);
+    }
+    this.#db.prepare("UPDATE books SET size = ?, mtime_ms = ? WHERE id = ?").run(stat.size, stat.mtimeMs, id);
+    return file;
+  }
+
   /** Sections from bookmarks first, in the book's order, then the user's own. */
   listSections(bookId: string): Section[] {
     this.getBook(bookId);
@@ -70,11 +89,18 @@ export class LibraryStore {
     return Section.parse(row);
   }
 
-  /** `items` is the whole new list: a manual section left out of it is removed. */
-  replaceManualSections(bookId: string, items: ManualSection[]): Section[] {
+  /**
+   * `items` is the whole new list: a manual section left out of it is removed. `base` is the list the change was made
+   * from; when it is no longer the stored one, the change is refused so it cannot undo another tab's.
+   */
+  replaceManualSections(bookId: string, base: ManualSection[], items: ManualSection[]): Section[] {
     const checked = checkManualSections(items, this.getBook(bookId).pageCount);
     return transaction(this.#db, () => {
-      const old = new Set(this.listSections(bookId).filter((s) => s.source === "manual").map((s) => s.id));
+      const stored = this.listSections(bookId).filter((s) => s.source === "manual");
+      if (fingerprint(stored) !== fingerprint(base)) {
+        throw new WlError("logic", "sections_changed", "目录已经在别处改过，请刷新页面后再改。");
+      }
+      const old = new Set(stored.map((s) => s.id));
       const update = this.#db.prepare("UPDATE sections SET title = ?, ord = ?, start_page = ?, end_page = ? WHERE id = ?");
       for (const { id, ...section } of checked) {
         if (id === undefined) this.#insert({ ...section, id: randomUUID(), bookId });
@@ -91,6 +117,8 @@ export class LibraryStore {
       .run(s.id, s.bookId, s.title, s.level, s.order, s.startPage, s.endPage, s.source);
   }
 }
+
+const fingerprint = (sections: ManualSection[]) => JSON.stringify(sections.map((s) => [s.id, s.title, s.startPage, s.endPage]));
 
 async function hashFile(file: string): Promise<string> {
   const hash = createHash("sha256");

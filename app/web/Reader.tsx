@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { BBox, Block, Book, PageStatus, ParseProgress, SelectionInput } from "../shared/contracts.ts";
+import { PAGE_GAP as GAP, visiblePages } from "./layout.ts";
 import type { PdfSource } from "./pdf.ts";
 import { blockAt, pickBlock, pickRegion, pickText, type Pick } from "./selection.ts";
 
 const NEARBY = 2;
-const GAP = 14;
 const DRAG_PX = 6;
 const A4 = 842 / 595;
 const ZOOMS = [0.5, 0.65, 0.8, 1, 1.25, 1.5, 2, 3];
@@ -26,9 +26,11 @@ export function Reader({ book, pdf, progress, selection, target, loadBlocks, onS
   const scroller = useRef<HTMLDivElement>(null);
   const latestPick = useRef(0);
   const [room, setRoom] = useState(0);
+  const [tall, setTall] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [ratios, setRatios] = useState<ReadonlyMap<number, number>>(new Map());
-  const [current, setCurrent] = useState(target.page);
+  const [view, setView] = useState({ first: target.page, last: target.page, current: target.page });
+  const { current } = view;
   const [boxing, setBoxing] = useState(book.kind === "scanned");
   const [picking, setPicking] = useState<Pick | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -40,7 +42,10 @@ export function Reader({ book, pdf, progress, selection, target, loadBlocks, onS
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const measure = () => setRoom(element.clientWidth);
+    const measure = () => {
+      setRoom(element.clientWidth);
+      setTall(element.clientHeight);
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -59,19 +64,21 @@ export function Reader({ book, pdf, progress, selection, target, loadBlocks, onS
   useLayoutEffect(() => { scroller.current?.scrollTo({ top: topOf(target.page) - GAP }); }, [target]);
   useLayoutEffect(() => { scroller.current?.scrollTo({ top: topOf(layout.current.current) - GAP }); }, [width]);
 
-  const onScroll = () => {
+  const look = () => {
     const element = scroller.current;
     if (!element) return;
-    const middle = element.scrollTop + element.clientHeight / 3;
-    let page = 1;
-    for (let bottom = GAP; page < pdf.pageCount; page++) {
-      bottom += heightOf(page) + GAP;
-      if (bottom > middle) break;
-    }
-    if (page === current) return;
-    setCurrent(page);
-    onPageChange(page);
+    const now = visiblePages(heightOf, pdf.pageCount, element.scrollTop, element.clientHeight);
+    if (now.first === view.first && now.last === view.last && now.current === current) return;
+    setView(now);
+    if (now.current !== current) onPageChange(now.current);
   };
+  // Zooming and resizing change what fits without always causing a scroll.
+  const lookNow = useRef(look);
+  useEffect(() => { lookNow.current = look; });
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => lookNow.current());
+    return () => cancelAnimationFrame(frame);
+  }, [width, room, tall, ratios]);
 
   const pick = async (picked: Pick | null) => {
     const turn = ++latestPick.current;
@@ -124,11 +131,11 @@ export function Reader({ book, pdf, progress, selection, target, loadBlocks, onS
         )}
         <span className="hint" role="status">{problem ?? (boxing ? "点一段文字，或拖动框选" : "划线选字，或点一段文字")}</span>
       </div>
-      <div className="desk" ref={scroller} onScroll={onScroll} tabIndex={0}>
+      <div className="desk" ref={scroller} onScroll={look} tabIndex={0}>
         <div className="pages" style={{ width: width + 2 * GAP }}>
           {Array.from({ length: pdf.pageCount }, (_, i) => i + 1).map((page) => (
             <div key={page} className="slot" style={{ width, height: heightOf(page) }}>
-              {room > 0 || page <= 1 + NEARBY ? Math.abs(page - current) <= NEARBY && (
+              {room > 0 || page <= 1 + NEARBY ? page >= view.first - NEARBY && page <= view.last + NEARBY && (
                 <PageView page={page} width={width} pdf={pdf} status={progress?.pages[page - 1] ?? "pending"} boxing={boxing}
                   withText={book.kind === "text"} marked={marked?.page === page ? marked.bbox : null}
                   loadBlocks={loadBlocks} onRatio={learnRatio} onPick={(p) => void pick(p)} onRetry={onRetry} />
@@ -168,6 +175,8 @@ function PageView({ page, width, pdf, status, boxing, withText, marked, loadBloc
   const words = useRef<HTMLDivElement>(null);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [failed, setFailed] = useState(false);
+  const [unread, setUnread] = useState(false);
+  const [round, setRound] = useState(0);
   const [hovered, setHovered] = useState<Block | null>(null);
   const [drag, setDrag] = useState<{ from: [number, number]; to: [number, number]; moved: boolean } | null>(null);
 
@@ -192,10 +201,13 @@ function PageView({ page, width, pdf, status, boxing, withText, marked, loadBloc
   useEffect(() => {
     if (status !== "done") return;
     let wanted = true;
-    // Without blocks the page can still be read and boxed, so a failure here only costs clicking on paragraphs.
-    loadBlocks(page).then((found) => { if (wanted) setBlocks(found); }, () => {});
+    loadBlocks(page).then((found) => {
+      if (!wanted) return;
+      setBlocks(found);
+      setUnread(false);
+    }, () => { if (wanted) setUnread(true); });
     return () => { wanted = false; };
-  }, [status, page, loadBlocks]);
+  }, [status, page, loadBlocks, round]);
 
   const pointOf = (event: PointerEvent): [number, number] => {
     const box = root.current!.getBoundingClientRect();
@@ -265,6 +277,7 @@ function PageView({ page, width, pdf, status, boxing, withText, marked, loadBloc
       {drag?.moved && boxing && <div className="lasso" style={place(boxOf(drag))} />}
       {withText && <div ref={words} className="textLayer" />}
       {failed && <p className="page-note">这一页显示不出来。</p>}
+      {unread && <button type="button" className="page-note" onClick={() => setRound((n) => n + 1)}>重新读取这一页的文字</button>}
       {status === "failed" && <button type="button" className="page-note" onClick={() => onRetry(page)}>重新解析这一页</button>}
     </div>
   );

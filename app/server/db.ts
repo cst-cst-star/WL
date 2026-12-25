@@ -23,6 +23,10 @@ const MIGRATIONS = [
      bbox TEXT NOT NULL, text TEXT NOT NULL, parser TEXT NOT NULL,
      UNIQUE (book_id, page, ord), FOREIGN KEY (book_id, page) REFERENCES pages(book_id, page)
    ) STRICT;`,
+  // size and mtime_ms tell cheaply whether a book's file may have been replaced; NULL means not recorded yet.
+  `ALTER TABLE books ADD COLUMN size INTEGER;
+   ALTER TABLE books ADD COLUMN mtime_ms REAL;
+   ALTER TABLE pages ADD COLUMN error TEXT;`,
 ];
 
 export function openDb(file: string): DatabaseSync {

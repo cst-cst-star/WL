@@ -38,7 +38,7 @@ export function convertMineru(raw: unknown, requested: { first: number; last: nu
       .toSorted((a, b) => a.index - b.index)
       .map((block) => {
         const type = TYPES[block.type] ?? "text";
-        return { type, bbox: clamp(block.bbox), text: render(block).trim() };
+        return { type, bbox: clamp(block.bbox), text: (type === "figure" ? captionOf(block) : render(block)).trim() };
       })
       .filter((block) => block.text || block.type === "figure")
       .map((block, order): ParsedBlock => ({ ...block, page: page.page_idx + offset, order, parser: "mineru" })));
@@ -66,6 +66,12 @@ function render(node: Node): string {
   const children = node.content ?? [];
   const inline = children.every((child) => child.type === "text" || child.type === "equation_inline");
   return children.map(render).filter((text) => inline || text.trim()).join(inline ? "" : "\n\n");
+}
+
+/** Only what is printed beside a figure: words MinerU reads out of the drawing lose their arrangement. */
+function captionOf(figure: Node): string {
+  const parts = Array.isArray(figure.content) ? figure.content : [];
+  return parts.filter((part) => /caption|footnote/.test(part.type)).map(render).filter((text) => text.trim()).join("\n\n");
 }
 
 /** Merged cells keep their text in the first position and leave the others empty, so columns stay aligned. */

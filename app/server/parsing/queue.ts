@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { Block, PageStatus, type Book, type ParsedBlock, type ParseProgress } from "../../shared/contracts.ts";
 import { transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
@@ -68,7 +69,7 @@ export class ParseQueue {
     if (page < 1 || page > this.#library.getBook(bookId).pageCount) {
       throw new WlError("data", "page_missing", "没有这一页。");
     }
-    this.#db.prepare("UPDATE pages SET status = 'pending' WHERE book_id = ? AND page = ? AND status = 'failed'").run(bookId, page);
+    this.#db.prepare("UPDATE pages SET status = 'pending', error = NULL WHERE book_id = ? AND page = ? AND status = 'failed'").run(bookId, page);
     this.#problems.delete(bookId);
     this.#wanted = { bookId, first: page, last: page };
     this.wake();
@@ -77,7 +78,9 @@ export class ParseQueue {
   /** Continues a book that was paused by a problem, including the pages that failed before. */
   resume(bookId: string): void {
     this.#library.getBook(bookId);
-    this.#db.prepare("UPDATE pages SET status = 'pending' WHERE book_id = ? AND status = 'failed'").run(bookId);
+    this.#db.prepare("UPDATE pages SET status = 'pending', error = NULL WHERE book_id = ? AND status = 'failed'").run(bookId);
+    // Pages can be left as running when the disk was too full to save even their status.
+    if (this.#running?.book.id !== bookId) this.#db.prepare("UPDATE pages SET status = 'pending' WHERE book_id = ? AND status = 'running'").run(bookId);
     this.#problems.delete(bookId);
     this.wake();
   }
@@ -86,10 +89,12 @@ export class ParseQueue {
     this.#library.getBook(bookId);
     const pages = this.#db.prepare("SELECT status FROM pages WHERE book_id = ? ORDER BY page").all(bookId)
       .map((row) => PageStatus.parse(row.status));
+    const failure = this.#db.prepare("SELECT error FROM pages WHERE book_id = ? AND status = 'failed' ORDER BY page LIMIT 1").get(bookId);
     const count = (status: PageStatus) => pages.filter((page) => page === status).length;
     return {
       done: count("done"), failed: count("failed"), total: pages.length, pages,
       running: this.#running?.book.id === bookId, problem: this.#problems.get(bookId) ?? null,
+      failure: typeof failure?.error === "string" ? failure.error : null,
     };
   }
 
@@ -108,7 +113,7 @@ export class ParseQueue {
         await this.#run(batch, signal);
       } catch (error) {
         // Only the database can fail here. Pausing the book keeps a broken disk from causing an endless loop.
-        this.#problems.set(batch.book.id, `保存解析结果时出错：${messageOf(error)}`);
+        this.#problems.set(batch.book.id, storeError(error).message);
         this.#log("parse_store_failed", { book: batch.book.id });
       } finally {
         this.#running = null;
@@ -160,7 +165,7 @@ export class ParseQueue {
       const retryError = await this.#attempt({ book, first: page, last: page }, signal);
       if (retryError === null) continue;
       if (this.#stops({ book, first: page, last }, retryError, signal)) return;
-      this.#mark({ book, first: page, last: page }, "failed");
+      this.#db.prepare("UPDATE pages SET status = 'failed', error = ? WHERE book_id = ? AND page = ?").run(messageOf(retryError), book.id, page);
       failed++;
     }
     this.#log("parse_retried", { book: book.id, first, last, failed, code: codeOf(error), ms: Date.now() - started });
@@ -197,17 +202,32 @@ export class ParseQueue {
   }
 
   #store(book: Book, first: number, last: number, blocks: ParsedBlock[]): void {
-    if (blocks.some((block) => block.page < first || block.page > last)) {
-      throw new WlError("logic", "parser_pages", "解析结果包含没有要求的页。");
-    }
-    transaction(this.#db, () => {
+    checkBlocks(blocks, first, last);
+    const save = () => transaction(this.#db, () => {
       this.#db.prepare("DELETE FROM blocks WHERE book_id = ? AND page BETWEEN ? AND ?").run(book.id, first, last);
       const insert = this.#db.prepare("INSERT INTO blocks VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       for (const b of blocks) insert.run(randomUUID(), book.id, b.page, b.order, b.type, JSON.stringify(b.bbox), b.text, b.parser);
       this.#mark({ book, first, last }, "done");
     });
+    try {
+      save();
+    } catch (error) {
+      throw storeError(error);
+    }
   }
 }
+
+/** Nothing from a parser is stored before it has been checked: a bad row would make the whole page unreadable. */
+function checkBlocks(blocks: ParsedBlock[], first: number, last: number): void {
+  const places = new Set(blocks.map((block) => `${block.page}/${block.order}`));
+  const valid = z.array(Block.omit({ id: true, bookId: true })).safeParse(blocks).success
+    && places.size === blocks.length && blocks.every((block) => block.page >= first && block.page <= last);
+  if (!valid) throw new WlError("model", "parser_output", "解析结果的内容不完整或位置不对。");
+}
+
+/** The parsing went well, so parsing again would not help: the user has to make room or free the database. */
+const storeError = (cause: unknown) =>
+  new WlError("resource", "store_failed", "解析结果保存不了，请检查磁盘空间，再点“继续解析”。", { cause });
 
 const messageOf = (error: unknown) => error instanceof WlError ? error.message : "程序内部错误。";
 const codeOf = (error: Error) => error instanceof WlError ? error.code : error.name;

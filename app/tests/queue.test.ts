@@ -75,7 +75,7 @@ test("after prioritize, the next batch starts at that section's first unparsed p
     if (from === 1) await first.opened;
     return parsed(from, to);
   });
-  const [section] = library.replaceManualSections(book.id, [{ title: "后面", startPage: 28, endPage: 31 }]);
+  const [section] = library.replaceManualSections(book.id, [], [{ title: "后面", startPage: 28, endPage: 31 }]);
   queue.start();
   await vi.waitFor(() => expect(calls).toEqual(["1-10"]));
   queue.prioritize(section!.id);
@@ -194,3 +194,50 @@ test("a book imported while the queue is idle is picked up by wake", async () =>
   await idle(queue, later.id);
   expect(queue.progress(later.id).done).toBe(2);
 });
+
+test("when the database cannot store a result, the book pauses without parsing again", async () => {
+  const { db, queue, book, calls, idle } = await setup(12);
+  db.exec("CREATE TRIGGER full BEFORE INSERT ON blocks BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  queue.start();
+  await idle();
+  expect(calls).toEqual(["1-10"]);
+  expect(queue.progress(book.id)).toMatchObject({ done: 0, failed: 0 });
+  expect(queue.progress(book.id).problem).toMatch(/保存/);
+  expect(new Set(queue.progress(book.id).pages)).toEqual(new Set(["pending"]));
+  db.exec("DROP TRIGGER full");
+  queue.resume(book.id);
+  await idle();
+  expect(queue.progress(book.id).done).toBe(12);
+});
+
+test("resume also frees pages left as running when even their status could not be saved", async () => {
+  const { db, queue, book, idle } = await setup(2);
+  queue.start();
+  await idle();
+  db.exec("UPDATE pages SET status = 'running'");
+  queue.resume(book.id);
+  await idle();
+  expect(queue.progress(book.id).done).toBe(2);
+});
+
+test("the reason a page failed is kept, also for a book of one page", async () => {
+  let broken = true;
+  const { queue, book, idle } = await setup(1, (_b, first, last) => broken
+    ? Promise.reject(new WlError("model", "mineru_failed", "模型出错")) : Promise.resolve(parsed(first, last)));
+  queue.start();
+  await idle();
+  expect(queue.progress(book.id)).toMatchObject({ failed: 1, failure: "模型出错" });
+  broken = false;
+  queue.retry(book.id, 1);
+  await idle();
+  expect(queue.progress(book.id)).toMatchObject({ done: 1, failure: null });
+});
+
+test.each([["a negative order", { order: -1 }], ["a position off the page", { bbox: [0, 0, 2, 1] }], ["a half page", { page: 1.5 }]])(
+  "a block with %s is refused before it is stored", async (_name, bad) => {
+    const { queue, book, idle } = await setup(2, () => Promise.resolve([{ ...block(1), ...bad } as ParsedBlock]));
+    queue.start();
+    await idle();
+    expect(queue.progress(book.id).failed).toBe(2);
+    expect(queue.blocks(book.id, 1, 2)).toEqual([]);
+  });

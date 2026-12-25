@@ -1,10 +1,10 @@
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { BBox } from "../shared/contracts.ts";
+import { pictureScale } from "./layout.ts";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-const MAX_PICTURE_PX = 1600;
 const MAX_CANVAS_PX = 16_000_000;
 
 /** The PDF as the reader needs it. Drawing stops when `signal` aborts. */
@@ -71,7 +71,7 @@ export async function openPdf(url: string): Promise<PdfSource> {
       const { page, viewport: full } = await natural(number);
       const width = (x1 - x0) * full.width;
       const height = (y1 - y0) * full.height;
-      const scale = Math.min(4, MAX_PICTURE_PX / Math.max(width, height));
+      const scale = pictureScale(width, height);
       const viewport = page.getViewport({ scale, offsetX: -x0 * full.width * scale, offsetY: -y0 * full.height * scale });
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(width * scale));

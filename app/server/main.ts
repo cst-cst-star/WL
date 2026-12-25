@@ -22,7 +22,7 @@ function main(): void {
   const db = openDb(path.join(config.dataDir, "wl.db"));
   const library = new LibraryStore(db);
   const mineru = mineruParser({ command: config.mineruCommand, workDir: path.join(config.dataDir, "tmp") });
-  const queue = new ParseQueue({ db, library, parser: pageParser(mineru), log: consoleLog });
+  const queue = new ParseQueue({ db, library, parser: pageParser(mineru, (book) => library.bookFile(book.id)), log: consoleLog });
   const app = createApp({ library, queue, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {

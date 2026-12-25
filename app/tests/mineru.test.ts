@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import type { Book } from "../shared/contracts.ts";
 import { mineruParser } from "../server/adapters/mineru.ts";
+import { WlError } from "../server/errors.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-mineru.ts", import.meta.url));
+const readable = (book: Book) => Promise.resolve(book.path);
 const never = new AbortController().signal;
 
 function setup(mode: string, options: { timeoutMs?: number; command?: string } = {}) {
@@ -85,16 +87,39 @@ test("a book with embedded text is read without MinerU", async () => {
   fs.writeFileSync(file, makePdf([{ lines: ["one"] }, { lines: ["two"] }, { lines: ["three"] }]));
   const mineru = vi.fn(() => Promise.resolve([]));
   const book: Book = { id: "b", title: "t", path: file, sha256: "", pageCount: 3, kind: "text" };
-  expect((await pageParser(mineru)(book, 2, 3, never)).map((b) => [b.page, b.text])).toEqual([[2, "two"], [3, "three"]]);
+  expect((await pageParser(mineru, readable)(book, 2, 3, never)).map((b) => [b.page, b.text])).toEqual([[2, "two"], [3, "three"]]);
   expect(mineru).not.toHaveBeenCalled();
-  await pageParser(mineru)({ ...book, kind: "scanned" }, 2, 3, never);
+  await pageParser(mineru, readable)({ ...book, kind: "scanned" }, 2, 3, never);
   expect(mineru).toHaveBeenCalledWith(expect.objectContaining({ kind: "scanned" }), 2, 3, never);
 });
 
-test("a book whose file was moved is reported before MinerU starts", async () => {
+test("a book whose file is missing or changed is reported before MinerU starts", async () => {
   const { pageParser } = await import("../server/parsing/page-parser.ts");
   const mineru = vi.fn(() => Promise.resolve([]));
-  const book: Book = { id: "b", title: "t", path: path.join(tempDir(), "gone.pdf"), sha256: "", pageCount: 3, kind: "scanned" };
-  await expect(pageParser(mineru)(book, 1, 1, never)).rejects.toMatchObject({ category: "resource", code: "book_file_missing", retryable: false });
+  const book: Book = { id: "b", title: "t", path: "/gone.pdf", sha256: "", pageCount: 3, kind: "scanned" };
+  const gone = new WlError("resource", "book_file_missing", "找不到");
+  await expect(pageParser(mineru, () => Promise.reject(gone))(book, 1, 1, never)).rejects.toBe(gone);
   expect(mineru).not.toHaveBeenCalled();
+});
+
+test("links in MinerU's output are not shown, as they can carry access keys", async () => {
+  const { parse, book } = setup("ValueError: bad reply from https://host/model?X-Signature=abc123 today");
+  const error = await parse(book, 1, 1, never).then(() => null, (e: unknown) => e as Error);
+  expect(error?.message).toContain("bad reply");
+  expect(error?.message).not.toMatch(/https|abc123/);
+});
+
+test.each(["OSError: We couldn't connect to 'https://huggingface.co' to load the files", "FileNotFoundError: model weights not found"])(
+  "missing models are explained and pause the book: %s", async (output) => {
+    const { parse, book } = setup(output);
+    await expect(parse(book, 1, 1, never)).rejects.toMatchObject({ category: "resource", code: "mineru_models", retryable: false });
+  });
+
+test("a work folder that cannot be made is a resource problem", async () => {
+  const dir = tempDir();
+  const blocked = path.join(dir, "file");
+  fs.writeFileSync(blocked, "");
+  const parse = mineruParser({ command: process.execPath, prefixArgs: [FAKE], workDir: path.join(blocked, "tmp") });
+  const { book } = setup("ok");
+  await expect(parse(book, 1, 1, never)).rejects.toMatchObject({ category: "resource", code: "work_dir", retryable: false });
 });
