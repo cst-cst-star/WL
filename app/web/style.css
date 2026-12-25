@@ -1,0 +1,115 @@
+/* A study desk. Colour has a job: blue ink is the learner, yellow marker is what is selected, red pen is what needs checking. */
+:root {
+  --desk: #c3d3c6;
+  --desk-edge: #a9bdad;
+  --paper: #ffffff;
+  --sheet: #f3f7f3;
+  --ink: #1c2b3a;
+  --faded: #566673;
+  --pen: #1f4fb5;
+  --marker: #ffe14d;
+  --red: #b3261e;
+  color-scheme: light;
+  font: 16px/1.7 "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  color: var(--ink);
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--sheet); }
+h1, h2, p, ul, figure, pre { margin: 0; padding: 0; }
+ul { list-style: none; }
+
+button, input { font: inherit; font-size: 0.875rem; color: inherit; }
+button { border: 1px solid var(--desk-edge); border-radius: 5px; background: var(--paper); padding: 0.2em 0.8em; cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--pen); color: var(--pen); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--pen); border-color: var(--pen); color: #fff; }
+button.primary:hover:not(:disabled) { background: #173e90; }
+button.quiet { border: 0; background: none; color: var(--pen); padding: 0 0.4em; }
+button.quiet:hover { text-decoration: underline; }
+button.danger { color: var(--red); }
+input { border: 1px solid var(--desk-edge); border-radius: 5px; background: var(--paper); padding: 0.3em 0.6em; min-width: 0; }
+:focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }
+
+.row { display: flex; gap: 0.6rem; align-items: center; }
+.hint { font-size: 0.8125rem; color: var(--faded); }
+.problem { color: var(--red); font-size: 0.875rem; }
+
+/* Shelf */
+.library { max-width: 42rem; margin: 0 auto; padding: 12vh 1.5rem 3rem; display: grid; gap: 1.5rem; }
+.library h1 { font-size: 1.75rem; font-weight: 600; line-height: 1.3; }
+.library form { display: grid; gap: 0.4rem; }
+.library form .row input { flex: 1; padding-block: 0.5em; }
+.library form .row button { padding-block: 0.5em; }
+.books li + li { border-top: 1px solid var(--desk); }
+.books button { width: 100%; display: flex; gap: 1rem; justify-content: space-between; border: 0; border-radius: 0; background: none; padding: 0.8rem 0.2rem; text-align: start; white-space: normal; font-size: 1rem; }
+.books strong { font-weight: 600; }
+.books span { color: var(--faded); font-size: 0.875rem; flex: none; }
+
+/* Open book */
+.workspace { height: 100%; display: flex; flex-direction: column; }
+.top { display: flex; align-items: center; gap: 0.8rem; padding: 0.45rem 0.8rem; background: var(--paper); border-bottom: 1px solid var(--desk-edge); }
+.book-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parse { margin-inline-start: auto; font-size: 0.8125rem; color: var(--faded); display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.parse.problem { color: var(--red); }
+.parse progress { width: 7rem; accent-color: var(--pen); }
+.banner { padding: 0.4rem 0.8rem; background: var(--paper); }
+.split { flex: 1; min-height: 0; display: grid; }
+.divider { cursor: col-resize; background: var(--desk-edge); touch-action: none; }
+.divider:hover { background: var(--pen); }
+
+.reader { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--desk); }
+.reader-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; padding: 0.35rem 0.8rem; font-size: 0.875rem; }
+.reader-bar .group { display: inline-flex; align-items: center; gap: 0.4rem; }
+.reader-bar input:not([type]), .reader-bar input[inputmode] { width: 3.6rem; text-align: end; }
+.reader-bar output { min-width: 3em; text-align: center; }
+.reader-bar .hint { margin-inline-start: auto; color: var(--ink); }
+.switch { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.desk { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.pages { margin: 0 auto; padding: 14px; }
+.slot { background: var(--paper); margin-bottom: 14px; }
+.page { position: relative; width: 100%; height: 100%; overflow: hidden; isolation: isolate; }
+.page.boxing { cursor: crosshair; user-select: none; touch-action: pan-x pan-y; }
+.page canvas { display: block; width: 100%; height: 100%; }
+.block, .marker, .lasso { position: absolute; pointer-events: none; }
+.block.hovered { background: rgb(31 79 181 / 0.09); }
+.marker { background: var(--marker); mix-blend-mode: multiply; opacity: 0.75; transform-origin: left; animation: stroke 160ms ease-out; }
+.lasso { border: 2px solid var(--pen); background: rgb(255 225 77 / 0.25); }
+.page-note { position: absolute; right: 0.6rem; top: 0.6rem; }
+p.page-note { color: var(--red); font-size: 0.875rem; }
+.opening { margin: auto; color: var(--faded); }
+@keyframes stroke { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .marker { animation: none; } }
+
+.study { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet); }
+.study-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem 1.2rem; background: var(--paper); }
+.study-bar h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
+.study-body { flex: 1; overflow: auto; padding: 1.2rem; }
+.contents { flex: 1; overflow: auto; padding: 0.6rem 1.2rem 2rem; }
+.contents ul { margin-bottom: 0.8rem; }
+.contents li { display: flex; align-items: baseline; }
+.contents .entry { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 1rem; border: 0; background: none; text-align: start; white-space: normal; padding: 0.3rem 0.4rem; font-size: 0.9375rem; line-height: 1.5; }
+.contents .entry[aria-current] { box-shadow: inset 3px 0 var(--pen); font-weight: 600; }
+.pages-of { color: var(--faded); font-size: 0.8125rem; font-variant-numeric: tabular-nums; flex: none; }
+.section-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; background: var(--paper); padding: 0.9rem; border-radius: 5px; }
+.section-form label { display: grid; gap: 0.15rem; font-size: 0.8125rem; }
+.section-form label:first-child, .section-form .hint, .section-form .row, .section-form .problem { grid-column: 1 / -1; }
+
+.selection { display: grid; gap: 0.6rem; border-inline-start: 5px solid var(--marker); padding-inline-start: 0.9rem; }
+.selection figcaption { font-size: 0.875rem; color: var(--faded); }
+.selection img { max-width: 100%; max-height: 40vh; background: var(--paper); justify-self: start; }
+.selection pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .split { grid-template-columns: 1fr !important; grid-template-rows: 1fr 1fr; }
+  .divider { display: none; }
+}
+
+/* The words of a PDF laid invisibly over its picture, so they can be marked. Rules from PDF.js (Apache-2.0). */
+.textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-size-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer ::selection { background: rgb(255 225 77 / 0.3); }
+.page.boxing .textLayer { pointer-events: none; }

@@ -152,3 +152,11 @@ test("an unexpected failure shows no details and is logged", async () => {
   expect(body).not.toMatch(/secret|\/home|TypeError/);
   expect(logged.join()).toContain("TypeError");
 });
+
+test("the files PDF.js needs are served, and nothing else from its package", async () => {
+  const { get } = setup();
+  const decoder = await get("/pdfjs/wasm/openjpeg.wasm");
+  expect([decoder.status, decoder.headers.get("content-type")]).toEqual([200, "application/wasm"]);
+  expect((await get("/pdfjs/package.json")).status).toBe(404);
+  expect((await get("/pdfjs/wasm/%2e%2e/package.json")).status).toBe(404);
+});

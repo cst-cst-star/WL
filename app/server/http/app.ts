@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { routePath } from "hono/route";
@@ -8,6 +10,7 @@ import type { ParseQueue } from "../parsing/queue.ts";
 import { bookRoutes } from "./books.ts";
 import { errorResponse } from "./respond.ts";
 
+const PDFJS_DIR = path.dirname(fileURLToPath(import.meta.resolve("pdfjs-dist/package.json")));
 export const PORT = 4870;
 const HOST = `127.0.0.1:${PORT}`;
 
@@ -35,6 +38,10 @@ export function createApp(deps: Deps): Hono {
 
   app.route("/api", bookRoutes(deps));
   app.all("/api/*", () => { throw new WlError("data", "not_found", "没有这个接口。"); });
+  // Fonts, character maps and decoders PDF.js fetches while drawing; a scanned book cannot be shown without the decoders.
+  for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
+    app.use(`/pdfjs/${folder}/*`, serveStatic({ root: PDFJS_DIR, rewriteRequestPath: (url) => url.replace(/^\/pdfjs/, "") }));
+  }
   app.use(serveStatic({ root: deps.webDir }));
   app.notFound((c) => c.text("没有这个页面。", 404));
 
