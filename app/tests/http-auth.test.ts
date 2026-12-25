@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { ModelClient } from "../server/adapters/pi.ts";
+import type { ModelClient } from "../server/tutor/model.ts";
 import { WlError } from "../server/errors.ts";
 import { authRoutes } from "../server/http/auth.ts";
 import { errorResponse } from "../server/http/respond.ts";

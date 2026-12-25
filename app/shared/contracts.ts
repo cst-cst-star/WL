@@ -75,3 +75,10 @@ export const SelectionInput = z.object({
   page: Page, bbox: BBox, blockIds: z.array(z.string()), text: z.string(), image: z.string().startsWith("data:image/png;base64,").nullable(),
 });
 export type SelectionInput = z.infer<typeof SelectionInput>;
+
+export const ThreadKind = z.enum(["main", "side"]);
+export type ThreadKind = z.infer<typeof ThreadKind>;
+
+/** A textbook paragraph an answer relies on. `ref` is the number the model knew it by. */
+export const Citation = z.object({ ref: z.string(), page: Page });
+export type Citation = z.infer<typeof Citation>;

@@ -2,7 +2,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { piClient, type ModelEvent, type ModelRequest } from "../server/adapters/pi.ts";
+import { piClient } from "../server/adapters/pi.ts";
+import type { ModelEvent, ModelRequest } from "../server/tutor/model.ts";
 import { answer, fakeNetwork, json } from "./fixtures/fake-openai.ts";
 import { tempDir } from "./fixtures/temp.ts";
 

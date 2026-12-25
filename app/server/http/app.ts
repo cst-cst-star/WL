@@ -7,7 +7,7 @@ import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import type { Log } from "../log.ts";
 import type { ParseQueue } from "../parsing/queue.ts";
-import type { ModelClient } from "../adapters/pi.ts";
+import type { ModelClient } from "../tutor/model.ts";
 import { authRoutes } from "./auth.ts";
 import { bookRoutes } from "./books.ts";
 import { errorResponse } from "./respond.ts";

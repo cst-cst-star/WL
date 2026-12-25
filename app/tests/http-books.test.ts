@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
-import type { ModelClient } from "../server/adapters/pi.ts";
+import type { ModelClient } from "../server/tutor/model.ts";
 import { openDb } from "../server/db.ts";
 import { createApp } from "../server/http/app.ts";
 import { LibraryStore } from "../server/library/store.ts";

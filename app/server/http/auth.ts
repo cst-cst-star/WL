@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthStatus } from "../../shared/contracts.ts";
-import type { ModelClient } from "../adapters/pi.ts";
 import { WlError } from "../errors.ts";
 import type { Log } from "../log.ts";
+import type { ModelClient } from "../tutor/model.ts";
 import { readBody } from "./respond.ts";
 
 const ChoiceBody = z.object({ id: z.string().min(1) });
