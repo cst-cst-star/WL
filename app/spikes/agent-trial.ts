@@ -100,20 +100,22 @@ const SearchCall = z.looseObject({
   item: z.looseObject({ type: z.literal("web_search_call"), action: z.looseObject({ query: z.string().optional(), url: z.string().nullish() }).optional() }),
 });
 
+type Way = { verbosity?: "high"; plain?: boolean };
+
 /** One question: the model works until it stops asking for tools. */
-async function ask(history: Message[], setting: string, question: string): Promise<Used> {
+async function ask(history: Message[], setting: string, question: string, way: Way = {}): Promise<Used> {
   const started = Date.now();
   const used: Used = { tools: [], read: new Set(), searches: 0, text: "", seconds: 0, requests: 0, tokens: 0 };
   history.push({ role: "user", content: question, timestamp: Date.now() });
   while (used.requests < MAX_REQUESTS) {
     used.requests++;
     let answer: AssistantMessage | null = null;
-    const context = { ...(setting ? { systemPrompt: setting } : {}), messages: history, tools: tools.map(({ tool }) => tool) };
+    const context = { ...(setting ? { systemPrompt: setting } : {}), messages: history, ...(way.plain ? {} : { tools: tools.map(({ tool }) => tool) }) };
     for await (const event of pi.streamSimple(model as NonNullable<typeof model>, context, {
       reasoning: "medium", maxRetries: 0, signal: AbortSignal.timeout(300_000),
       onPayload: (payload) => {
         const body = z.looseObject({ tools: z.array(z.unknown()).optional() }).parse(payload);
-        return { ...body, tools: [...body.tools ?? [], { type: "web_search" }] };
+        return { ...body, ...(way.plain ? {} : { tools: [...body.tools ?? [], { type: "web_search" }] }), ...(way.verbosity ? { text: { verbosity: way.verbosity } } : {}) };
       },
       onProviderStreamEvent: (event) => {
         const call = SearchCall.safeParse(event);
@@ -173,6 +175,31 @@ fs.mkdirSync(workspace, { recursive: true });
 const first = parsedPages[Math.floor(parsedPages.length / 2)] ?? 1;
 const range = `第 ${first}–${Math.min(first + 1, parsedPages.at(-1) ?? first)} 页`;
 console.log(`教材：${book.title}\n有文字的页：${ranges(parsedPages)}\n模型：${modelId}\n工作区：${workspace}`);
+
+if (process.argv.includes("--compare")) {
+  // The same question each time; only what is named changes. This shows what makes an answer short.
+  const question = "ARP 是什么？它是怎么工作的？";
+  const ways: [name: string, setting: string, way: Way][] = [
+    ["A 现在的方式", "", {}],
+    ["B 不给工具，纯聊天", "", { plain: true }],
+    ["C 详细程度调到高", "", { verbosity: "high" }],
+    ["D 详细程度高，设定里要求图解和例子", "讲完整一些，配上图解、例子和易错点。", { verbosity: "high" }],
+  ];
+  const results: string[] = [];
+  for (const [name, setting, way] of ways) {
+    console.log(`\n==== ${name}\n`);
+    try {
+      const used = await ask([], setting, question, way);
+      fs.writeFileSync(path.join(workspace, `compare-${name.slice(0, 1)}.md`), used.text);
+      results.push(`${name}：${used.text.length} 字，${used.seconds} 秒，工具 ${used.tools.length} 次，联网 ${used.searches} 次，约 ${used.tokens} token`);
+    } catch (error) {
+      results.push(`${name}：出错 ${safe(error)}`);
+    }
+  }
+  console.log(`\n==== 结果（全文在工作区的 compare-A.md 到 compare-D.md）\n${results.join("\n")}`);
+  db.close();
+  process.exit(0);
+}
 
 if (!process.argv.includes("--chat")) {
   const note = path.join(workspace, "trial-note.md");
