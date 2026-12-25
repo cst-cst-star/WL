@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["shared", "server", "web", "tests", "vite.config.ts", "dev-proxy.ts"]
+  "include": ["spikes", "shared", "server", "web", "tests", "vite.config.ts", "dev-proxy.ts"]
 }

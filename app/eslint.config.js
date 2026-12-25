@@ -17,7 +17,7 @@ export default tseslint.config(
       "no-restricted-imports": ["error", adapterOnly("Only server/adapters/pi.ts may import pi.")],
     },
   },
-  { files: ["server/adapters/pi.ts"], rules: { "no-restricted-imports": "off" } },
+  { files: ["server/adapters/pi.ts", "spikes/**"], rules: { "no-restricted-imports": "off" } },
   { files: ["web/**/*.{ts,tsx}"], plugins: { "react-hooks": reactHooks }, rules: reactHooks.configs.recommended.rules },
   { files: ["eslint.config.js"], extends: [tseslint.configs.disableTypeChecked] },
 );
