@@ -32,6 +32,7 @@ type TalkProps = { api: Api; messages: Message[]; covered?: boolean; onPage: (pa
 export function Talk({ api, messages, covered = false, onPage, onQuote, children }: TalkProps) {
   const list = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const lastTop = useRef(0);
   const [problem, setProblem] = useState<string | null>(null);
 
   // Follows the text while the learner is at its end, and shows a new question; whoever has scrolled up to read is left alone.
@@ -44,7 +45,11 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
   }, [messages, covered]);
   const onScroll = () => {
     const box = list.current;
-    if (box) following.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END_PX;
+    if (!box) return;
+    // Text that has grown since also leaves the end far away. Only moving up means that the learner wants to stay.
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END_PX) following.current = true;
+    else if (box.scrollTop < lastTop.current) following.current = false;
+    lastTop.current = box.scrollTop;
   };
   // A picture gets its height only once it is there, long after the text around it.
   const onPicture = () => {

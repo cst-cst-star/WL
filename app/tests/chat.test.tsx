@@ -334,6 +334,7 @@ test("a picture that arrives late keeps the end in view, but only for someone wh
   list.scrollTop = 600;
   fireEvent.scroll(list);
   height = 1500;
+  fireEvent.scroll(list);   // the browser tells of the last scrolling only after the picture has made the text longer
   fireEvent.load(picture);
   expect(list.scrollTop).toBe(1500);
   list.scrollTop = 300;
