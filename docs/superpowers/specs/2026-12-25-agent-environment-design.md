@@ -245,6 +245,7 @@ AI 自己决定用不用工具、用哪个、用几次。
 - **Sources:** https://www.w3.org/TR/annotation-model/#text-quote-selector (The W3C annotation model anchors quotations using normalized selected text and optional surrounding context. Removing all punctuation does not establish equivalent provenance.)
 - **Rationale:** The original milestone B plan already defines openSide and its persisted messageId/quote origin. Adding rejection changes an existing operation’s accepted inputs, and the snapshot cannot establish that this is reversible without changing main. A leaves provenance unchecked. B can reject genuine rendered selections and accept materially different formulas after punctuation removal. Correctness and traceability therefore require an owner ruling on the existing contract.
 - **Reasons:** tier T0; codex escalated
+- **Owner ruling (2026-12-27):** A。所有者回复“不核对”。
 
 ### D-002 · implement · T0 · codex · escalate
 - **Question:** May the Goal and Stack paragraphs of CLAUDE.md be updated to describe the free conversation?
@@ -252,3 +253,4 @@ AI 自己决定用不用工具、用哪个、用几次。
 - **Recommendation:** A · **Claude tier:** T0
 - **Request:** {"stage":"implement","kind":"design","question":"May the Goal and Stack paragraphs of CLAUDE.md be updated to describe the free conversation?","options":[{"id":"A","summary":"Keep the update: the AI works freely with tools and gets only the instructions the learner wrote; the agent loop comes from pi","pros":["Later sessions read the direction the owner approved","The approved plan 2026-12-27-free-conversation.md, Task 8, names this edit"],"cons":["CLAUDE.md is a governing document"]},{"id":"B","summary":"Restore the old text, in which the AI explains the section in the book's order","pros":["No change of a governing document on this branch"],"cons":["Contradicts the approved design"]}],"recommendation":"A","claude_tier":"T0","touched_paths":["CLAUDE.md"],"context":"Review finding F-26. No rule of CLAUDE.md changes, only the description of the goal and of the stack."}
 - **Reasons:** claude tier T0
+- **Owner ruling (2026-12-27):** A。所有者回复“更新”。
