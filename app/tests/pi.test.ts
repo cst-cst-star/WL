@@ -86,7 +86,10 @@ test("the web is searched only when it is switched on, and what was searched and
   expect(got.filter((event) => event.type === "source").map((event) => event.source.url)).toEqual(["https://example.org/arp"]);
   await collect(client.stream(ask()));
   expect(bodies(calls).map((body) => JSON.stringify(body).includes('"web_search"'))).toEqual([true, false]);
-  expect([...(calls.filter((call) => call.body).at(-1)?.headers ?? [])]).toEqual("show");
+  const { headers } = calls.findLast(({ url }) => url.endsWith("/v1/responses")) ?? {};
+  expect(headers?.get("user-agent")).toMatch(/^pi\/[\d.]+ \([^@]*\)$/);
+  // Apart from the sign-in itself, nothing says who is asking.
+  expect([...(headers?.keys() ?? [])].filter((name) => !/^(?:accept|authorization|content-type|user-agent|x-stainless-.*)$/.test(name))).toEqual([]);
 });
 
 test("tools the model asks for are run one after another, and it goes on with their results", async () => {
@@ -134,10 +137,11 @@ test("stopping while a tool runs keeps the next one from running", async () => {
 });
 
 test("an answer may take long as long as something arrives; the whole of it has a limit too", async () => {
-  plan(() => slowAnswer(["一", "二", "三", "四", "五", "六"], 40));
-  const slow = await collect(setup({ limits: { silenceMs: 200 } }).client.stream(ask()));
+  // Wide margins: a busy computer must not decide this.
+  plan(() => slowAnswer(Array.from("一二三四五六七八九十"), 100), () => slowAnswer(Array.from("长".repeat(60)), 100));
+  const slow = await collect(setup({ limits: { silenceMs: 800 } }).client.stream(ask()));
   expect(slow.error).toBeNull();
-  const { got, error } = await collect(setup({ limits: { ms: 200 } }).client.stream(ask()));
+  const { got, error } = await collect(setup({ limits: { ms: 1500 } }).client.stream(ask()));
   expect(error).toMatchObject({ code: "model_timeout" });
   expect(got.length).toBeGreaterThan(0);
 });

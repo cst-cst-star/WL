@@ -381,6 +381,16 @@ test("a mark that was cut off with the answer is not kept", async () => {
   expect(open().messages(id)[1]).toMatchObject({ status: "interrupted", text: "见表" });
 });
 
+test("a complete answer keeps its last words, whatever they look like", async () => {
+  const { service, section, asked } = await study();
+  const { id } = service.mainThread(section.id);
+  service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.say("它写成 citeturn"); asked[0]?.done();
+  await settle();
+  expect(service.messages(id)[1]).toMatchObject({ status: "done", text: "它写成 citeturn" });
+});
+
 test("what a crash left of an answer is part of the conversation from then on", async () => {
   const { service, section, asked, store } = await study();
   const { id } = service.mainThread(section.id);

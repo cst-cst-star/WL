@@ -152,3 +152,9 @@ test("what is too long for one result can be read to its end, part by part", () 
   }
   expect(run("read_file", { name: "a.txt", part: 4 })).toMatchObject({ failed: true, text: expect.stringContaining("3") as string });
 });
+
+test("a part never ends in the middle of a character", () => {
+  const { run, workspace } = setup();
+  workspace.write("a.txt", `${"x".repeat(49_999)}😀${"y".repeat(10)}`);
+  expect(run("read_file", { name: "a.txt" }).text).toMatch(/x😀\n\[part 1 of 2\]$/);
+});

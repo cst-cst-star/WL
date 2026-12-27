@@ -173,6 +173,7 @@ export class StudyService {
     const { thread, messageId, abort } = running;
     let raw = "";
     let roundOver = false;
+    let complete = false;
     let timer: NodeJS.Timeout | null = null;
     const change = (part: Partial<Work>) => {
       running.now = { ...running.now, ...part };
@@ -211,8 +212,9 @@ export class StudyService {
           change({ usage: event.usage });
         }
       }
+      complete = true;
     } finally {
-      say(dropCutOff(raw));
+      say(complete ? raw : dropCutOff(raw));
       if (timer) clearTimeout(timer);
       this.#keepFiles(running);
     }

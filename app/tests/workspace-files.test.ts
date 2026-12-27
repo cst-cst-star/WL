@@ -75,19 +75,6 @@ test("what cannot be read or written says why", () => {
   expect(space.freeze("p.png")).toMatchObject({ name: "p.png" });
 });
 
-test("a workspace that is itself a link is not used", () => {
-  const { dir, space } = setup();
-  const outside = path.join(dir, "outside");
-  fs.mkdirSync(outside);
-  fs.writeFileSync(path.join(outside, "a.txt"), "秘密");
-  fs.mkdirSync(path.dirname(space.folder), { recursive: true });
-  fs.symlinkSync(outside, space.folder, "junction");
-  expect(() => space.write("a.txt", "x")).toThrow(code("outside_workspace"));
-  expect(() => space.read("a.txt")).toThrow(code("outside_workspace"));
-  expect(space.list()).toEqual([]);
-  expect(fs.readFileSync(path.join(outside, "a.txt"), "utf8")).toBe("秘密");
-});
-
 test("writing replaces a file instead of changing one that is shared with another folder", () => {
   const { dir, space } = setup();
   const outside = writeFile(dir, "mine.txt", "我的");
@@ -107,13 +94,18 @@ test("a file that is too large is refused before it is read", () => {
   expect(space.freeze("a.txt")).toBeNull();
 });
 
-test("a workspace that is a link is not even looked through", () => {
+test.each(["the folder of the book", "the folder of all workspaces"])("%s must not be a link: it is refused, not shown as empty", (which) => {
   const { dir, space } = setup();
-  fs.mkdirSync(path.dirname(space.folder), { recursive: true });
-  fs.symlinkSync(dir, space.folder, "junction");
+  const link = which === "the folder of the book" ? space.folder : path.dirname(space.folder);
+  const outside = path.join(dir, "outside");
+  fs.mkdirSync(path.join(outside, "book-1"), { recursive: true });
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(outside, link, "junction");
   const looked = vi.spyOn(fs, "readdirSync");
   try {
-    expect(space.list()).toEqual([]);
+    expect(() => space.list()).toThrow(code("workspace_is_link"));
     expect(looked).not.toHaveBeenCalled();
   } finally { looked.mockRestore(); }
+  expect(() => space.write("a.txt", "x")).toThrow(code("workspace_is_link"));
+  expect(fs.existsSync(path.join(outside, "book-1", "a.txt"))).toBe(false);
 });

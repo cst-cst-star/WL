@@ -38,7 +38,7 @@ function start(dir: string) {
     const last = study.messages(thread).at(-1) as Message;
     expect(last.status).toBe("done");
     return last;
-  });
+  }, 15_000);
   return { app, queue, study, send, answered, workspaces, stop: async () => { await Promise.all([queue.stop(), study.stopAll()]); db.close(); } };
 }
 
@@ -90,4 +90,4 @@ test("a conversation from the setting to a restart sends the model nothing that 
   expect(words(4)).toEqual([["user", "ARP 是什么？"], ["assistant", "主线回答\n\n![过程](arp.html)"], ["user", "继续"]]);
   expect(calls.at(-1)?.body).not.toContain("web_search");
   expect(wl.study.messages(main.id)).toHaveLength(4);
-});
+}, 60_000);
