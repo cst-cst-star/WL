@@ -11,10 +11,7 @@ export function threadRoutes({ study }: { study: StudyService }): Hono {
       study.saveSetting(c.req.param("id"), await readBody(c, BookSetting));
       return c.body(null, 204);
     })
-    .get("/sections/:id/threads", (c) => {
-      const id = c.req.param("id");
-      return c.json({ main: study.mainThread(id), sides: study.listSides(id) });
-    })
+    .get("/sections/:id/threads", (c) => c.json({ main: study.mainThread(c.req.param("id")) }))
     .post("/sections/:id/sides", async (c) => c.json(study.openSide(c.req.param("id"), await readBody(c, NewSide)), 201))
     .get("/threads/:id/events", (c) => {
       const id = c.req.param("id");

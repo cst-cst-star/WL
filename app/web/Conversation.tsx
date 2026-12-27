@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import type { FileRef, Message, StudyEvent } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -127,10 +127,12 @@ export function quoteOf(selected: Selection | null): { messageId: string; quote:
 /** `fallback` is asked when nothing was typed; without it, something has to be typed. */
 type Action = { name: string; fallback?: string; blocked?: boolean; run: (text: string) => Promise<void> };
 export type Draft = { text: string; problem: string | null };
-type ComposerProps = { label: string; placeholder: string; actions: Action[]; streaming: boolean; onStop: () => Promise<void>; draft?: Draft; children?: ReactNode };
+type ComposerProps = { label: string; placeholder: string; actions: Action[]; streaming: boolean; onStop: () => Promise<void>; draft?: Draft; children?: ReactNode;
+  box?: Ref<HTMLTextAreaElement>; /** Whether typing starts here as soon as it is shown. */ focused?: boolean;
+};
 
 /** The question box. Enter runs the last action, which is the main one. A question that was refused stays in the box. */
-export function Composer({ label, placeholder, actions, streaming, onStop, draft, children }: ComposerProps) {
+export function Composer({ label, placeholder, actions, streaming, onStop, draft, children, box, focused = false }: ComposerProps) {
   const [text, setText] = useState(draft?.text ?? "");
   const [problem, setProblem] = useState(draft?.problem ?? null);
   const [busy, setBusy] = useState(false);
@@ -158,7 +160,7 @@ export function Composer({ label, placeholder, actions, streaming, onStop, draft
     <div className="composer">
       {children}
       {problem && <p role="alert" className="problem">{problem}</p>}
-      <textarea aria-label={label} placeholder={placeholder} rows={2} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} />
+      <textarea ref={box} autoFocus={focused} aria-label={label} placeholder={placeholder} rows={2} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} />
       <div className="row actions">
         {streaming && <button type="button" onClick={() => void attempt(onStop)}>停止</button>}
         {actions.map((action) => (

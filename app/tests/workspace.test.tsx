@@ -20,7 +20,7 @@ function setup(change: Partial<ParseProgress> = {}, replace: Partial<Api> = {}) 
   const calls = { openSection: vi.fn(() => Promise.resolve(undefined)), resume: vi.fn(() => Promise.resolve(undefined)) };
   const api = {
     ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]),
-    threads: () => Promise.resolve({ main: { id: "t", sectionId: "s", kind: "main", origin: null }, sides: [] }),
+    threads: () => Promise.resolve({ main: { id: "t", sectionId: "s", kind: "main", origin: null } }),
     events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [] }))); return () => {}; },
     ...replace,
   } as unknown as Api;

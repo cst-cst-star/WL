@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { Hono } from "hono";
-import { StudyEvent, type Message, type SideSummary, type Thread } from "../shared/contracts.ts";
+import { StudyEvent, type Message, type Thread } from "../shared/contracts.ts";
 import { WlError } from "../server/errors.ts";
 import { errorResponse } from "../server/http/respond.ts";
 import { threadRoutes } from "../server/http/threads.ts";
@@ -12,7 +12,7 @@ async function setup() {
   app.onError((error, c) => { if (error instanceof WlError) return errorResponse(c, error); throw error; });
   const send = (method: string, url: string, body?: unknown) =>
     app.request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) });
-  const open = async (id: string) => await (await send("GET", `/sections/${id}/threads`)).json() as { main: Thread; sides: SideSummary[] };
+  const open = async (id: string) => await (await send("GET", `/sections/${id}/threads`)).json() as { main: Thread };
   return { ...world, app, send, open };
 }
 
@@ -36,8 +36,9 @@ function listen(response: Response) {
 
 test("a section opens with its conversation; a question is accepted at once and its answer arrives as events", async () => {
   const { section, asked, send, open } = await setup();
-  const { main, sides } = await open(section.id);
-  expect(sides).toEqual([]);
+  const opened = await open(section.id);
+  expect(Object.keys(opened)).toEqual(["main"]);
+  const { main } = opened;
   const response = await send("GET", `/threads/${main.id}/events`);
   expect(response.headers.get("content-type")).toContain("text/event-stream");
   const { events, leave } = listen(response);
@@ -65,13 +66,12 @@ test("closing the page does not stop the answer", async () => {
   expect(service.messages(main.id)[1]).toMatchObject({ status: "done", text: "好" });
 });
 
-test("a side question starts from a selection, is listed, and its picture can be fetched", async () => {
-  const { section, send, open } = await setup();
+test("a side question starts from a selection, and its picture can be fetched", async () => {
+  const { section, send } = await setup();
   const created = await send("POST", `/sections/${section.id}/sides`, { selection: picked({ image: PNG }) });
   expect(created.status).toBe(201);
   const side = await created.json() as Thread;
   await send("POST", `/threads/${side.id}/messages`, { text: "图里是什么", selection: null, page: null });
-  expect((await open(section.id)).sides).toEqual([{ thread: side, question: "图里是什么" }]);
   const id = side.origin && "selection" in side.origin ? side.origin.selection.id : "";
   const image = await send("GET", `/selections/${id}/image`);
   expect(image.headers.get("content-type")).toBe("image/png");

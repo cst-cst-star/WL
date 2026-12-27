@@ -46,10 +46,6 @@ export class StudyStore {
     return row ? toThread(row) : null;
   }
 
-  sides(sectionId: string): Thread[] {
-    return this.#db.prepare(`${THREADS} WHERE t.section_id = ? AND t.kind = 'side' ORDER BY t.ord`).all(sectionId).map(toThread);
-  }
-
   /** Every conversation of a book in which something was asked, in the order they began. */
   pastConversations(bookId: string): { thread: Thread; sectionTitle: string; messages: Message[] }[] {
     return this.#db.prepare(`SELECT t.id, c.title FROM threads t JOIN sections c ON c.id = t.section_id

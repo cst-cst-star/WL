@@ -137,9 +137,6 @@ export const Message = z.object({
 });
 export type Message = z.infer<typeof Message>;
 
-export const SideSummary = z.object({ thread: Thread, question: z.string() });
-export type SideSummary = z.infer<typeof SideSummary>;
-
 /** Sent while a conversation is open: first everything, then a message that is new or has changed, or words added to one. */
 export const StudyEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("snapshot"), messages: z.array(Message) }),

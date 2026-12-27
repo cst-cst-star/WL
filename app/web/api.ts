@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, SideSummary, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide, type SelectionInput } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide, type SelectionInput } from "../shared/contracts.ts";
 
 /** A request the server refused or could not answer. `message` is ready to show. */
 export class ApiFailure extends Error {
@@ -83,7 +83,7 @@ export const api = {
   selectModel: (id: string) => call(Nothing, "PUT", "/models/selected", { id }),
   setting: (bookId: string) => call(BookSetting.extend({ folder: z.string() }), "GET", `/books/${bookId}/setting`),
   saveSetting: (bookId: string, setting: BookSetting) => call(Nothing, "PUT", `/books/${bookId}/setting`, setting),
-  threads: (sectionId: string) => call(z.object({ main: Thread, sides: z.array(SideSummary) }), "GET", `/sections/${sectionId}/threads`),
+  threads: (sectionId: string) => call(z.object({ main: Thread }), "GET", `/sections/${sectionId}/threads`),
   events,
   openSide: (sectionId: string, from: NewSide) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
   ask: async (threadId: string, text: string, selection: SelectionInput | null, page: number) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection, page }); },

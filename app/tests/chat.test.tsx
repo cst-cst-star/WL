@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Message, Section, SelectionInput, SideSummary, StudyEvent, Thread } from "../shared/contracts.ts";
+import type { Message, Section, SelectionInput, StudyEvent, Thread } from "../shared/contracts.ts";
 import { ApiFailure, type Api } from "../web/api.ts";
 import { Chat, type Attached } from "../web/Chat.tsx";
 import { Markdown } from "../web/Markdown.tsx";
@@ -15,10 +15,10 @@ const message = (threadId: string, order: number, text: string, over: Partial<Me
   id: `${threadId}-${order}`, threadId, order, role: order % 2 ? "assistant" : "user", text, selection: null, status: "done", error: null, citations: [], steps: [], sources: [], files: [], usage: null, ...over,
 });
 
-function setup({ talk = {}, sides = [], attached = null, ...replace }: { talk?: Record<string, Message[]>; sides?: SideSummary[]; attached?: Attached | null } & Partial<Api> = {}) {
+function setup({ talk = {}, attached = null, ...replace }: { talk?: Record<string, Message[]>; attached?: Attached | null } & Partial<Api> = {}) {
   const listeners = new Map<string, (event: StudyEvent) => void>();
   const api = {
-    threads: vi.fn(() => Promise.resolve({ main: MAIN, sides })),
+    threads: vi.fn(() => Promise.resolve({ main: MAIN })),
     events: (id: string, listener: (event: StudyEvent) => void) => {
       listeners.set(id, listener);
       queueMicrotask(() => act(() => listener({ type: "snapshot", messages: talk[id] ?? [] })));
@@ -169,23 +169,6 @@ test("words of an answer can start a side question, but not go to the main conve
   expect(api.openSide).toHaveBeenCalledWith("s", quote);
 });
 
-test("closing a side question leaves the main conversation where it was, and it can be opened again", async () => {
-  const sides = [{ thread: SIDE, question: "它是什么" }];
-  setup({ sides, talk: { main: [message("main", 0, "讲"), message("main", 1, "主线回答")], side: [message("side", 0, "它是什么"), message("side", 1, "侧面回答")] } });
-  const list = (await screen.findByText("主线回答")).closest<HTMLElement>(".talk");
-  if (!list) throw new Error("no scrolling list");
-  list.scrollTop = 120;
-  for (let i = 0; i < 2; i++) {
-    await userEvent.click(screen.getByRole("button", { name: "侧问记录（1）" }));
-    await userEvent.click(await screen.findByRole("button", { name: /它是什么/ }));
-    await screen.findByText("侧面回答");
-    await userEvent.click(screen.getByRole("button", { name: "关闭侧问" }));
-    expect(screen.queryByText("侧面回答")).toBeNull();
-    expect(list.isConnected).toBe(true);
-    expect(list.scrollTop).toBe(120);
-  }
-});
-
 test.each([["failed", ""], ["interrupted", "一半"]] as const)("an answer that %s says why and can be tried again; an earlier one cannot", async (status, text) => {
   const error = { code: "stream_interrupted", message: "回答到一半断开了，请重试。", retryable: true };
   const { api } = setup({ talk: { main: [message("main", 0, "一"), message("main", 1, "旧", { status, error }), message("main", 2, "二"), message("main", 3, text, { status, error })] } });
@@ -215,37 +198,60 @@ test("a question shows what it was about", async () => {
 });
 
 test("a conversation that cannot be loaded says so and can be loaded again", async () => {
-  const threads = vi.fn<Api["threads"]>().mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue({ main: MAIN, sides: [] });
+  const threads = vi.fn<Api["threads"]>().mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue({ main: MAIN });
   setup({ threads });
   await screen.findByText("连不上 WL。");
   await userEvent.click(screen.getByRole("button", { name: "重新读取" }));
   await box();
 });
 
-test("the main conversation does not move while a side question lies over it, nor when that is closed", async () => {
-  const sides = [{ thread: SIDE, question: "它是什么" }];
-  const { tell } = setup({ sides, talk: { main: [message("main", 0, "讲"), message("main", 1, "一段", { status: "streaming" })] } });
+/** Asks a side question about the selection and waits for its window. */
+async function openSide() {
+  await userEvent.type(await box(), "它是什么");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  return screen.findByRole("dialog", { name: "侧问" });
+}
+const ANSWERING = [message("side", 0, "它是什么"), message("side", 1, "侧面", { status: "streaming" })];
+
+test("a side question lies over the main conversation, which goes on underneath without moving", async () => {
+  const { tell, api } = setup({ attached: { selection: PICKED }, talk: { main: [message("main", 0, "讲"), message("main", 1, "一段", { status: "streaming" })], side: ANSWERING } });
   const list = (await screen.findByText("一段")).closest<HTMLElement>(".talk");
   if (!list) throw new Error("no scrolling list");
   vi.spyOn(list, "scrollHeight", "get").mockReturnValue(500);
-  tell("main", { type: "delta", messageId: "main-1", text: "甲" });
-  expect(list.scrollTop).toBe(500);
+  const dialog = await openSide();
+  await within(dialog).findByText("侧面");
   list.scrollTop = 460;
-  await userEvent.click(screen.getByRole("button", { name: "侧问记录（1）" }));
   tell("main", { type: "delta", messageId: "main-1", text: "乙" });
+  expect(list.isConnected).toBe(true);
   expect(list.scrollTop).toBe(460);
-  await userEvent.click(screen.getByRole("button", { name: "关闭侧问" }));
+  tell("side", { type: "message", message: message("side", 1, "侧面回答") });
+  await userEvent.type(within(dialog).getByLabelText("追问"), "再说说{Enter}");
+  expect(api.ask).toHaveBeenLastCalledWith("side", "再说说", null, 7);
+  await userEvent.click(within(dialog).getByRole("button", { name: "关闭侧问" }));
   tell("main", { type: "delta", messageId: "main-1", text: "丙" });
   expect(list.scrollTop).toBe(460);
 });
 
-test("a side question whose first message had to be sent again is in the list afterwards", async () => {
-  const ask = vi.fn<Api["ask"]>().mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue(undefined);
-  const threads = vi.fn<Api["threads"]>().mockImplementation(() => Promise.resolve({ main: MAIN, sides: ask.mock.calls.length > 1 ? [{ thread: SIDE, question: "它是什么" }] : [] }));
-  setup({ attached: { selection: PICKED }, ask, threads });
-  await userEvent.type(await box(), "它是什么");
-  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
-  await userEvent.click(within(await screen.findByRole("dialog", { name: "侧问" })).getByRole("button", { name: "发送" }));
-  await userEvent.click(screen.getByRole("button", { name: "关闭侧问" }));
-  await screen.findByRole("button", { name: "侧问记录（1）" });
+test.each([["the button", "click"], ["Esc", "key"]])("closing with %s stops the answer, and nothing leads back to it", async (_name, way) => {
+  const stop = vi.fn<Api["stop"]>().mockRejectedValue(new ApiFailure("offline", "连不上 WL。", true));
+  setup({ attached: { selection: PICKED }, talk: { side: ANSWERING }, stop });
+  const dialog = await openSide();
+  await within(dialog).findByText("侧面");
+  if (way === "click") await userEvent.click(within(dialog).getByRole("button", { name: "关闭侧问" }));
+  else await userEvent.type(within(dialog).getByLabelText("追问"), "{Escape}");
+  expect(stop).toHaveBeenCalledWith("side");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("侧面")).toBeNull();
+  expect(screen.queryByRole("button", { name: /侧问记录|全部侧问/ })).toBeNull();
+  expect(document.activeElement).toBe(await box());
+});
+
+test("a second side question takes the place of the first, which is stopped", async () => {
+  const openings = vi.fn<Api["openSide"]>().mockResolvedValueOnce(SIDE).mockResolvedValueOnce({ ...SIDE, id: "side2" });
+  const { api } = setup({ attached: { selection: PICKED }, talk: { side: ANSWERING, side2: [message("side2", 0, "第二个")] }, openSide: openings });
+  await within(await openSide()).findByText("侧面");
+  await openSide();
+  await screen.findByText("第二个");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(api.stop).toHaveBeenCalledWith("side");
 });

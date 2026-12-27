@@ -1,5 +1,5 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, BookSetting, FileRef, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, SelectionInput, StudyEvent, Thread } from "../../shared/contracts.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -62,15 +62,6 @@ export class StudyService {
       throw new WlError("data", "bad_origin", "只能对本节的回答提侧问。");
     }
     return store.addThread(sectionId, "side", origin);
-  }
-
-  /** Side questions that were opened but never asked are left out. */
-  listSides(sectionId: string): SideSummary[] {
-    this.#deps.library.getSection(sectionId);
-    return this.#deps.store.sides(sectionId).flatMap((thread) => {
-      const first = this.#deps.store.messages(thread.id)[0];
-      return first ? [{ thread, question: first.text }] : [];
-    });
   }
 
   messages(threadId: string): Message[] {

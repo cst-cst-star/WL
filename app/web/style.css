@@ -114,6 +114,7 @@ blockquote { margin: 0; }
 .chat-place { flex: 1; min-height: 0; }
 .chat-place:not([hidden]) { display: flex; }
 .chat { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.talk-place { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .talk { flex: 1; min-height: 0; overflow: auto; padding: 1.2rem 1.4rem; }
 .asked { margin: 1.6rem 0 0.8rem; color: var(--pen); }
 .asked:first-child { margin-top: 0; }
@@ -128,18 +129,13 @@ blockquote { margin: 0; }
 .sources a, .steps a { color: var(--pen); overflow-wrap: anywhere; }
 .steps { font-size: 0.8125rem; color: var(--faded); margin-bottom: 0.7rem; border-inline-start: 1px solid var(--desk-edge); padding-inline-start: 0.8rem; }
 .composer { display: grid; gap: 0.5rem; padding: 0.7rem 1.2rem 0.9rem; background: var(--paper); border-top: 1px solid var(--desk-edge); }
-.composer .before:empty { display: none; }
 .composer textarea { width: 100%; resize: vertical; max-height: 40vh; }
 .actions { justify-content: flex-end; }
 
-.side { position: absolute; inset: 1.6rem 0 0 2.4rem; display: flex; flex-direction: column; background: var(--sheet); border-inline-start: 3px solid var(--pen); border-top: 1px solid var(--desk-edge); box-shadow: -10px 0 24px rgb(28 43 58 / 0.18); }
+.side { position: absolute; inset: 3.2rem 0.8rem 0.6rem 2.4rem; display: flex; flex-direction: column; overflow: hidden; background: var(--sheet); border: 1px solid var(--desk-edge); border-inline-start: 3px solid var(--pen); border-radius: 5px; box-shadow: 0 6px 28px rgb(28 43 58 / 0.28); }
 .side-bar { display: flex; align-items: center; gap: 0.8rem; padding: 0.5rem 1.2rem; background: var(--paper); }
 .side-bar h3 { margin: 0 auto 0 0; font-size: 1rem; }
 .side-origin { padding: 0.8rem 1.4rem 0; }
-.side-list { overflow: auto; padding: 0.4rem 1.2rem; }
-.side-list li + li { border-top: 1px solid var(--desk); }
-.side-list button { width: 100%; display: flex; justify-content: space-between; gap: 1rem; border: 0; background: none; text-align: start; white-space: normal; padding: 0.6rem 0.2rem; }
-.side-list small { color: var(--faded); flex: none; }
 
 .prose { overflow-wrap: anywhere; }
 .prose > * + *, .prose > div > * + * { margin-top: 0.8rem; }

@@ -107,14 +107,19 @@ test("stopping in the middle of the work keeps the words, the steps and what was
   expect(open().messages(id)[1]).toMatchObject({ status: "interrupted", text: "", steps: [{ kind: "pages", from: 1, to: 1 }], usage: USED });
 });
 
-test("side questions are listed with what they started from; one that was never asked is not", async () => {
-  const { service, section, other } = await study();
-  const first = service.openSide(section.id, { selection: picked({ image: PNG }) });
-  service.openSide(section.id, { selection: picked() });
-  service.send(first.id, ask("问一"));
-  expect(service.listSides(section.id)).toEqual([{ question: "问一", thread: first }]);
-  expect(first).toMatchObject({ kind: "side", origin: { selection: { page: 1, text: "选中的话", hasImage: true } } });
-  expect(service.listSides(other.id)).toEqual([]);
+test("a side question that was closed is kept with what it started from", async () => {
+  const { service, section, asked, store, book } = await study();
+  const side = service.openSide(section.id, { selection: picked({ image: PNG }) });
+  service.openSide(section.id, { selection: picked() });   // opened, never asked
+  service.send(side.id, ask("问一"));
+  await settle();
+  asked[0]?.say("答到一半");
+  await settle();
+  await service.stop(side.id);
+  const [kept, ...others] = store.pastConversations(book.id);
+  expect(others).toEqual([]);
+  expect(kept).toMatchObject({ messages: [{ text: "问一" }, { text: "答到一半", status: "interrupted" }] });
+  expect(kept?.thread).toMatchObject({ kind: "side", origin: { selection: { page: 1, text: "选中的话", hasImage: true } } });
 });
 
 test("a picture picked at the start of a side question reaches the model and can be shown again", async () => {
