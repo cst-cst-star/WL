@@ -4,7 +4,8 @@ import { Workspaces } from "../server/adapters/workspace.ts";
 import { createApp, type Deps } from "../server/http/app.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
-const ISOLATED = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const ISOLATED = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; frame-ancestors 'self'";
+const FRAME = "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
 
 function setup() {
   const dir = tempDir();
@@ -17,7 +18,7 @@ function setup() {
 
 test("a page written by the AI is served where it can reach nothing", async () => {
   const { get, address } = setup();
-  const page = await get(address("图/arp.html", "<script>1</script>"));
+  const page = await get(`${address("图/arp.html", "<script>1</script>")}/content`, { "sec-fetch-dest": "iframe" });
   expect(page.status).toBe(200);
   expect(await page.text()).toBe("<script>1</script>");
   expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
@@ -28,7 +29,20 @@ test("a page written by the AI is served where it can reach nothing", async () =
   expect((await get("/api/books", { origin: "null" })).status).toBe(403);
 });
 
-test.each([["a.svg", "image/svg+xml"], ["a.PNG", "image/png"], ["a.jpg", "image/jpeg"], ["a.gif", "image/gif"], ["a.webp", "image/webp"],
+test.each(["图/a.html", "a.HTM", "a.svg", "\"><script>1<script>.html"])("%s opens inside a frame, whose surrounding page keeps it from going elsewhere", async (name) => {
+  const { get, address } = setup();
+  const url = address("x.html", "<p>1</p>").replace("x.html", encodeURIComponent(name));
+  const page = await get(url);
+  expect(page.headers.get("content-type")).toMatch(/^text\/html/);
+  expect(page.headers.get("content-security-policy")).toBe(FRAME);
+  const text = await page.text();
+  expect(text).toContain(`<iframe sandbox="allow-scripts" src="${url}/content"`);
+  expect(text).not.toContain("<script>");
+  // A tab of its own could go anywhere, so the bare content does not open in one.
+  expect((await get(`${url}/content`, { "sec-fetch-dest": "document" })).status).toBe(403);
+});
+
+test.each([["a.PNG", "image/png"], ["a.jpg", "image/jpeg"], ["a.gif", "image/gif"], ["a.webp", "image/webp"],
   ["a.md", "text/plain; charset=utf-8"], ["a.js", "text/plain; charset=utf-8"], ["html", "text/plain; charset=utf-8"]])("%s is served as %s", async (name, type) => {
   const { get, address } = setup();
   const response = await get(address(name, "x"));

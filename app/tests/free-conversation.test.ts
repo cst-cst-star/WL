@@ -72,7 +72,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
     steps: [{ kind: "contents" }, { kind: "pages", from: 1, to: 2 }, { kind: "write" }, { kind: "web", query: "ARP" }],
   });
   for (const at of [0, 1, 2]) expect(words(at)).toEqual([["developer", SETTING], ["user", "ARP 是什么？"]]);
-  const page = await wl.app.request(`/api/files/${first.files[0]?.version}/arp.html`, { headers: { host: "127.0.0.1:4870" } });
+  const page = await wl.app.request(`/api/files/${first.files[0]?.version}/arp.html/content`, { headers: { host: "127.0.0.1:4870" } });
   expect(page.headers.get("content-security-policy")).toMatch(/^sandbox allow-scripts; default-src 'none'/);
 
   const side = await wl.send<Thread>("POST", `/sections/${section?.id}/sides`, { messageId: first.id, quote: "主线" });
