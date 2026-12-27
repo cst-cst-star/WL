@@ -4,9 +4,9 @@
 
 **Goal:** 主对话像平常的 ChatGPT 一样自由：只发所有者自己写的设定，AI 用工具自己翻书、联网、查记录、写工作区；侧问是用完即关的全新小窗。
 
-**Architecture:** `tutor/` 里新增一个短循环：问模型 → 执行它要的工具 → 把结果交回去，直到它不再要工具。循环只认识 `ModelClient` 和 `Tool` 两个接口；pi 仍只在适配器里，写文件只在工作区适配器里。`StudyService` 继续负责保存、停止、排队和推送，只是把“一次请求”换成“一次循环”。
+**Architecture:** 循环（问模型 → 执行它要的工具 → 把结果交回去，直到它不再要工具）用 `pi-agent-core`，藏在 pi 的适配器里；WL 其余部分只认识 `ModelClient` 和 `AgentTool` 两个接口。写文件只在工作区适配器里。`StudyService` 继续负责保存、停止、排队和推送，只是把“一次请求”换成“一次循环”。
 
-**Tech Stack:** 不加新依赖。Node ≥22.19、TypeScript 6.0.3、Hono、`node:sqlite`、Zod 4、React 19、Streamdown、pi-ai 1.11.0、Vitest。
+**Tech Stack:** 新增依赖只有 `@earendil-works/pi-agent-core` 1.11.0（MIT，版本写死）。Node ≥22.19、TypeScript 6.0.3、Hono、`node:sqlite`、Zod 4、React 19、Streamdown、pi-ai 1.11.0、Vitest。
 
 **Spec:** `docs/superpowers/specs/2026-12-25-agent-environment-design.md`（下称“设计”）。未被它替换的部分仍看 `2026-12-24-wl-v1-design.md`。
 
@@ -41,9 +41,8 @@
 | `app/server/study/store.ts` | 改 | 存取设定、步骤、用量；列出和搜索以前的对话 |
 | `app/server/adapters/workspace.ts` | 新 | 每本书的工作区：路径限制、读写、固定版本 |
 | `app/server/http/files.ts` | 新 | 隔离地提供 AI 写的文件 |
-| `app/server/tutor/model.ts`、`adapters/pi.ts` | 改 | 工具调用、联网、详细程度 |
-| `app/server/tutor/tools.ts` | 新 | 工具的说明、参数和执行 |
-| `app/server/tutor/converse.ts` | 新 | 循环和它的上限 |
+| `app/server/tutor/model.ts`、`adapters/pi.ts` | 改 | 循环、工具调用、联网、详细程度、轮数和时间上限 |
+| `app/server/tutor/tools.ts` | 新 | 工具的说明、参数、执行和结果长度上限 |
 | `app/server/tutor/request.ts` | 新，代替 `context.ts`、`prompts.ts` | 拼出一次提问的内容 |
 | `app/server/tutor/markers.ts` | 新，代替 `citations.ts` | 去掉内部标记 |
 | `app/server/study/service.ts` | 改 | 用循环代替单次请求 |
@@ -51,8 +50,9 @@
 | `app/web/Chat.tsx`、`SideChat.tsx`、`Conversation.tsx`、`Markdown.tsx`、`Workspace.tsx`、`api.ts` | 改 | 见 Task 6、7 |
 
 ```
-提问 → request.ts 拼内容 → converse.ts ─┬→ ModelClient（pi）→ 文字 → markers.ts → 保存、推送
-                                        └← tools.ts 的结果 ←（要工具时）
+提问 → request.ts 拼内容 → ModelClient（pi 的循环）→ 文字 → markers.ts → 保存、推送
+                              ⇅ 要工具时
+                           tools.ts → 教材、记录、工作区
 ```
 
 ---
@@ -144,10 +144,10 @@ test.each(["../a.txt", "a/../../b", "/etc/x", "C:\\x.txt", "C:x", "\\\\host\\sha
 
 ---
 
-### Task 3: 模型接口支持工具和联网
+### Task 3: 模型接口：循环、工具和联网
 
 **Files:**
-- Modify: `app/server/tutor/model.ts`、`app/server/adapters/pi.ts`、`app/server/study/service.ts`（只改调用处）、`app/tests/fixtures/fake-openai.ts`
+- Modify: `app/package.json`、`app/server/tutor/model.ts`、`app/server/adapters/pi.ts`、`app/server/study/service.ts`（只改调用处）、`app/tests/fixtures/fake-openai.ts`
 - Test: `app/tests/pi.test.ts`
 
 **Interfaces:**
@@ -155,25 +155,27 @@ test.each(["../a.txt", "a/../../b", "/etc/x", "C:\\x.txt", "C:x", "\\\\host\\sha
 
 ```ts
 type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> /* JSON Schema */ };
-type ToolCall = { id: string; name: string; input: unknown };
-/** One round's answer. `original` is the library's own record, handed back unread in the next round. */
-type Reply = { calls: ToolCall[]; original: unknown };
-type ChatTurn = { role: "user"; text: string; images: string[] } | { role: "assistant"; text: string }
-  | { role: "reply"; reply: Reply } | { role: "result"; call: ToolCall; text: string; failed: boolean };
-type ModelRequest = { system: string; turns: ChatTurn[]; tools: ToolSpec[]; webSearch: boolean; signal: AbortSignal };
+/** `run` never throws: a failure is a result the model can read. */
+type AgentTool = ToolSpec & { run(input: unknown): { text: string; failed: boolean } };
+type ChatTurn = { role: "user" | "assistant"; text: string; images: string[] };   // 不变
+type ModelRequest = { system: string; turns: ChatTurn[]; tools: AgentTool[]; webSearch: boolean; signal: AbortSignal };
 type ModelEvent = { type: "delta"; text: string } | { type: "search"; query: string | null; url: string | null }
-  | { type: "source"; source: WebSource } | { type: "done"; reply: Reply; usage: Usage };
+  | { type: "source"; source: WebSource } | { type: "round" }   // 又一轮开始
+  | { type: "done"; usage: Usage; rounds: number };              // 整个回答结束，用量是各轮合计
+LIMITS = { rounds: 40, ms: 600_000, silenceMs: 180_000 }          // 可由构造参数改小，供测试用
 ```
 
 - [ ] **Step 1:** 写失败的测试（假网络，检查真正发出的请求体）：
   - `system` 为空时，请求里没有任何设定文字，也没有 `developer`/`system` 消息。
   - 请求含 `text.verbosity: "high"`、`reasoning.effort: "medium"`、`store: false`；`webSearch` 为真时 `tools` 含 `{ type: "web_search" }`，为假时没有。
-  - 模型要工具时，`done.reply.calls` 有名字和参数；下一轮把 `reply` 和 `result` 交回后，请求体里有原来的 `function_call` 和对应的 `function_call_output`。
+  - 模型要工具时执行 `run`，下一个请求体里有原来的 `function_call` 和对应的 `function_call_output`；失败的原因也交回。同一轮的几个工具按模型给的顺序逐个执行。
+  - 回答被截断时，其中的工具不执行。第 40 轮仍要工具：抛 `too_many_rounds`；超过总时长：抛 `model_timeout`；停止：抛 `stopped`，后面的工具不再执行。
+  - `system` 为空时，pi 的循环也没有加进自己的文字。请求里的客户端标识只说明是 pi，不含所有者的信息。
   - `web_search_call` 变成 `search` 事件；`response.output_text.annotation.added` 里的 `url_citation` 变成 `source`，不是 http(s) 的丢掉。
-  - 180 秒内服务没有发来任何内容才算超时；一直有内容时，总时长超过 180 秒也不断开（测试里用 `answerTimeoutMs: 50`）。
+  - 180 秒内服务没有发来任何内容才算超时；一直有内容时，总时长超过 180 秒也不断开（测试里把 `silenceMs` 设为 50）。
   - 用其他服务时不加 `web_search`，也不加 `verbosity`。
 - [ ] **Step 2:** 运行 `npx vitest run tests/pi.test.ts`，Expected: FAIL。
-- [ ] **Step 3:** 实现。用 `onPayload` 加联网和详细程度，用 `onProviderStreamEvent` 取搜索和来源；外部数据都先过 Zod。`StudyService` 暂时传 `tools: [], webSearch: false`，行为不变。
+- [ ] **Step 3:** 用 `npm install --save-exact --ignore-scripts` 装依赖并实现。循环用 `runAgentLoop`，工具设为逐个执行，轮数在 `finishTurn` 里数。用 `onPayload` 加联网和详细程度，用 `onProviderStreamEvent` 取搜索和来源；外部数据都先过 Zod。`StudyService` 暂时传 `tools: [], webSearch: false`，行为不变。
 - [ ] **Step 4:** 运行全部测试，Expected: PASS；提交 `feat(tutor): let the model call tools and search the web`
 
 参考：`git show spike/agent-env:app/spikes/agent-trial.ts` 的 `onPayload` 和 `SearchCall`。只看写法，不合并那个分支。
@@ -198,8 +200,8 @@ type Environment = {
   /** Left out for a side question. */
   history?: () => { title: string; kind: ThreadKind; messages: { role: "user" | "assistant"; text: string }[] }[];
 };
-type ToolResult = { text: string; failed: boolean; step: Step | null; file: FileRef | null };
-toolbox(environment: Environment): { specs: ToolSpec[]; run(call: ToolCall): ToolResult }
+LIMITS = { resultChars: 60_000, totalChars: 300_000 }   // 总数按一次提问算
+toolbox(environment: Environment, on: { step(step: Step): void; file(file: FileRef): void }, limits?): AgentTool[]
 ```
 
 - 工具名：`list_contents`、`read_pages`、`search_book`、`search_history`、`read_history`、`list_files`、`read_file`、`write_file`。界面上的“查学习记录”对应 `search_history`（词可以留空，此时列出全部对话）和 `read_history`。
@@ -208,59 +210,47 @@ toolbox(environment: Environment): { specs: ToolSpec[]; run(call: ToolCall): Too
   - `list_contents`：书名、总页数、有文字的页（`1-3, 7`）、每节页码、正在看的节和页。
   - `read_pages`：每页以 `[p.159]` 开头；公式带 `$$`；`margin` 不出现；没解析的页写明 `no text: this page has not been parsed`；`to < from` 或超出总页数时 `failed: true` 并说明原因。
   - `search_book`：不分大小写，多个词要同时出现在一段里；最多给 40 段，并说明一共找到多少。
-  - `search_history` / `read_history`：能找到以前侧问里的话；`c9` 不存在时失败；没有给 `history` 时这两个工具都不在 `specs` 里。
-  - `write_file` 返回 `file`；写到外面时 `failed: true`，文字里有原因；`write_file` 的说明写明用 `![标题](文件名)` 放进回答，并且网页要自成一个文件、不能联网。
-  - 参数不合契约、工具名不存在：`failed: true`，不抛出；`step` 为 `null`。
+  - `search_history` / `read_history`：能找到以前侧问里的话；`c9` 不存在时失败；没有给 `history` 时没有这两个工具。
+  - `write_file` 报告 `file`；写到外面时 `failed: true`，文字里有原因；`write_file` 的说明写明用 `![标题](文件名)` 放进回答，并且网页要自成一个文件、不能联网。
+  - 参数不合契约：`failed: true`，不抛出，也不报告步骤。
+  - 单次结果超过上限时截断并写明；合计超过上限后，工具不再执行，返回“用现有内容回答”的提示。
   - 磁盘写入失败这类非预期错误：给 AI 的文字是固定的一句，不含本机路径。
 - [ ] **Step 2:** 运行 `npx vitest run tests/tools.test.ts`，Expected: FAIL；实现后 PASS。每个工具是一个 Zod 参数加一个函数，JSON Schema 由 `z.toJSONSchema` 生成。
 - [ ] **Step 3:** 提交 `feat(tutor): tools for the book, earlier conversations and the workspace`
 
 ---
 
-### Task 5: 循环，接进学习服务
+### Task 5: 接进学习服务
 
 **Files:**
-- Create: `app/server/tutor/converse.ts`、`request.ts`、`markers.ts`
+- Create: `app/server/tutor/request.ts`、`markers.ts`
 - Modify: `app/server/study/service.ts`、`app/server/main.ts`、`app/tests/fixtures/study.ts`、`app/tests/study.test.ts`
 - Delete: `app/server/tutor/context.ts`、`prompts.ts`、`citations.ts`、`app/tests/context.test.ts`（仍然成立的断言移到新测试）
-- Test: `app/tests/converse.test.ts`、`request.test.ts`、`markers.test.ts`
+- Test: `app/tests/request.test.ts`、`markers.test.ts`
 
 **Interfaces:**
 - Produces:
 
 ```ts
-type Progress = { type: "delta"; text: string } | { type: "step"; step: Step } | { type: "source"; source: WebSource }
-  | { type: "file"; file: FileRef } | { type: "usage"; usage: Usage };   // usage 是到目前为止的合计
-converse(input: { models: Pick<ModelClient, "stream">; tools: ReturnType<typeof toolbox>; system: string; turns: ChatTurn[];
-  webSearch: boolean; signal: AbortSignal; limits?: Partial<typeof LIMITS> }): AsyncGenerator<Progress>
-LIMITS = { rounds: 40, ms: 600_000, resultChars: 60_000, totalChars: 300_000 }
-
 buildTurns(input: { origin: { picked: Picked } | { quote: string } | null; history: PastTurn[]; question: PastTurn; maxHistoryChars?: number }): ChatTurn[]
 stripMarkers(text: string): string
 splitUnfinished(text: string): [settled: string, open: string]
 ```
 
-- [ ] **Step 1:** 写失败的循环测试（假模型）：
-  - 要工具 → 得到结果 → 写出回答；第二轮请求含第一轮的 `reply` 和 `result`；两轮文字之间隔一个空行。
-  - 同一轮要两个工具时，按模型给的顺序执行，两个结果都交回。
-  - 工具失败时，原因交回模型，循环继续。
-  - 第 40 轮仍要工具：抛 `too_many_rounds`，之前的文字和步骤都已给出。超过总时长：抛 `model_timeout`。停止：抛 `stopped`，不再执行后面的工具。
-  - 单次结果超过上限时截断并写明；合计超过上限后，工具不再执行，返回“用现有内容回答”的提示。
-  - 每轮用量累加。
-- [ ] **Step 2:** 写失败的内容测试：
+- [ ] **Step 1:** 写失败的内容测试：
   - 主对话、设定为空时，`system` 为空字符串，`turns` 只有问答和选中内容，逐字断言整个请求。
   - 历史超过 120,000 字时从最早的一问一答开始去掉，剩下的第一条一定是提问；当前问题和选中内容不去掉。
   - 只发最近一次选中的原图；选中内容里的 `</selection>` 不能关掉标签。
-- [ ] **Step 3:** 写失败的标记测试：`"见表\uE200cite\uE202turn0search1\uE201。"`、`"见表 citeturn411353view1。"` 都变成 `"见表。"`；普通单词 `cite`、`excited` 不变；把带标记的回答在每个位置切成两段依次送入，显示过的文字从不收回，最后结果相同。
-- [ ] **Step 4:** 运行三个文件，Expected: FAIL；实现后 PASS。
-- [ ] **Step 5:** 改 `study.test.ts`，先看它们失败：
+- [ ] **Step 2:** 写失败的标记测试：`"见表\uE200cite\uE202turn0search1\uE201。"`、`"见表 citeturn411353view1。"` 都变成 `"见表。"`；普通单词 `cite`、`excited` 不变；把带标记的回答在每个位置切成两段依次送入，显示过的文字从不收回，最后结果相同。
+- [ ] **Step 3:** 运行两个文件，Expected: FAIL；实现后 PASS。
+- [ ] **Step 4:** 改 `study.test.ts`，先看它们失败：
   - 主对话请求的 `system` 等于这本书的设定；改了设定后下一问生效。侧问的 `system` 为空，请求里没有主对话的任何文字，`tools` 里没有两个查记录的工具。
-  - 步骤、来源、文件、用量随回答保存，重启后还在；翻书途中停止时，已写的文字和步骤都在。
+  - 两轮文字之间隔一个空行。步骤、来源、文件、用量随回答保存，重启后还在；翻书途中停止时，已写的文字和步骤都在。
   - 回答里提到工作区已有的文件时，`files` 含它当时的版本；之后文件被改写，旧回答的版本不变。
   - AI 翻书后写的回答，日志有轮数和工具次数，没有正文、搜索词和文件名。
   - 原有的停止、重试、排队、保存、断线测试继续通过，断言不改。
-- [ ] **Step 6:** 实现，删除旧文件（先 `grep` 确认没有别的调用者）。步骤、来源、文件变化时发整条 `message` 事件，文字仍发增量。每次提问重新读取设定。
-- [ ] **Step 7:** 运行全部测试、typecheck、lint，Expected: 全部成功；提交 `feat(study): answer through a loop of tools instead of a fixed prompt`
+- [ ] **Step 5:** 实现，删除旧文件（先 `grep` 确认没有别的调用者）。步骤、来源、文件变化时发整条 `message` 事件，文字仍发增量。每次提问重新读取设定。
+- [ ] **Step 6:** 运行全部测试、typecheck、lint，Expected: 全部成功；提交 `feat(study): answer through a loop of tools instead of a fixed prompt`
 
 ---
 
