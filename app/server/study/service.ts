@@ -1,5 +1,5 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, FileRef, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -40,6 +40,13 @@ export class StudyService {
   #active = 0;
 
   constructor(deps: Deps) { this.#deps = deps; }
+
+  /** With the folder of the book's workspace, so that the learner can find what the AI wrote. */
+  setting(bookId: string): BookSetting & { folder: string } {
+    return { ...this.#deps.store.setting(bookId), folder: this.#deps.workspaces.of(bookId).folder };
+  }
+
+  saveSetting(bookId: string, setting: BookSetting): void { this.#deps.store.saveSetting(bookId, setting); }
 
   mainThread(sectionId: string): Thread {
     this.#deps.library.getSection(sectionId);

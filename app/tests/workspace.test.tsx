@@ -119,3 +119,13 @@ test("a half-typed question is still there after looking at the contents", async
   fireEvent.click(screen.getByRole("button", { name: "目录" }));
   expect(screen.getByLabelText<HTMLTextAreaElement>("你的问题").value).toBe("为什么要");
 });
+
+test("the setting of the book opens over the conversation and goes away once saved", async () => {
+  const saveSetting = vi.fn(() => Promise.resolve(undefined));
+  setup({}, { saveSetting, setting: () => Promise.resolve({ text: "多举例", webSearch: true, folder: "/w" }), auth: () => Promise.reject(new ApiFailure("offline", "", true)) });
+  fireEvent.click(await screen.findByRole("button", { name: "设定" }));
+  await screen.findByDisplayValue("多举例");
+  fireEvent.click(screen.getByRole("button", { name: "保存设定" }));
+  await waitFor(() => expect(screen.queryByDisplayValue("多举例")).toBeNull());
+  expect(saveSetting).toHaveBeenCalledWith("b", { text: "多举例", webSearch: true });
+});

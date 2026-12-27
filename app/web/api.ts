@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, ModelInfo, ParseProgress, Section, SideSummary, StudyEvent, Thread, type ManualSection, type NewSide, type SelectionInput } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, SideSummary, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide, type SelectionInput } from "../shared/contracts.ts";
 
 /** A request the server refused or could not answer. `message` is ready to show. */
 export class ApiFailure extends Error {
@@ -62,6 +62,9 @@ function events(threadId: string, onEvent: (event: StudyEvent) => void, onTroubl
   return () => source.close();
 }
 
+/** A file as it was when an answer was written. It runs by itself in a tab, apart from WL. */
+export const versionUrl = ({ name, version }: FileRef) => `/api/files/${version}/${encodeURIComponent(name)}`;
+
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),
   importBook: (path: string) => call(Book, "POST", "/books", { path }, IMPORT_TIMEOUT_MS),
@@ -78,10 +81,12 @@ export const api = {
   logout: () => call(Nothing, "DELETE", "/auth"),
   models: () => call(z.array(ModelInfo), "GET", "/models"),
   selectModel: (id: string) => call(Nothing, "PUT", "/models/selected", { id }),
+  setting: (bookId: string) => call(BookSetting.extend({ folder: z.string() }), "GET", `/books/${bookId}/setting`),
+  saveSetting: (bookId: string, setting: BookSetting) => call(Nothing, "PUT", `/books/${bookId}/setting`, setting),
   threads: (sectionId: string) => call(z.object({ main: Thread, sides: z.array(SideSummary) }), "GET", `/sections/${sectionId}/threads`),
   events,
   openSide: (sectionId: string, from: NewSide) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
-  ask: async (threadId: string, text: string, selection: SelectionInput | null) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection, page: null }); },
+  ask: async (threadId: string, text: string, selection: SelectionInput | null, page: number) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection, page }); },
   stop: (threadId: string) => call(Nothing, "POST", `/threads/${threadId}/stop`),
   retryAnswer: (messageId: string) => call(Nothing, "POST", `/messages/${messageId}/retry`),
   selectionImageUrl: (selectionId: string) => `/api/selections/${selectionId}/image`,

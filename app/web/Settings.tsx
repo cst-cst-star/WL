@@ -63,7 +63,7 @@ export function Settings({ api, pollMs = 2000 }: { api: Api; pollMs?: number }) 
           {auth.connected && <button type="button" className="quiet" disabled={busy} onClick={() => void act(async () => { await api.logout(); setModels([]); })}>退出登录</button>}
         </div>
       )}
-      {auth && onPlan && !auth.connected && !waiting && <p className="hint">用你的 ChatGPT 套餐，不需要 key。提问时，选中的内容和本节正文会发给 OpenAI。</p>}
+      {auth && onPlan && !auth.connected && !waiting && <p className="hint">用你的 ChatGPT 套餐，不需要 key。提问时，你的设定、问题、选中的内容，以及 AI 翻到的教材会发给 OpenAI。</p>}
       {auth && usable && models.length > 0 && (
         <label className="row">模型
           <select value={auth.model ?? ""} disabled={busy} onChange={(event) => {

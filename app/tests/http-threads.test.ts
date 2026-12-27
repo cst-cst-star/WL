@@ -95,6 +95,16 @@ test("stopping, trying again, and asking while busy", async () => {
   await leave();
 });
 
+test("a book's setting is read with the folder of its workspace, and written", async () => {
+  const { book, send, workspaces } = await setup();
+  const read = async () => await (await send("GET", `/books/${book.id}/setting`)).json() as unknown;
+  expect(await read()).toEqual({ text: "讲完整一些，配上图解、例子和易错点。", webSearch: true, folder: workspaces.of(book.id).folder });
+  expect((await send("PUT", `/books/${book.id}/setting`, { text: "", webSearch: false })).status).toBe(204);
+  expect(await read()).toMatchObject({ text: "", webSearch: false });
+  expect((await send("PUT", `/books/${book.id}/setting`, { text: "x" })).status).toBe(400);
+  expect((await send("GET", "/books/nope/setting")).status).toBe(404);
+});
+
 test.each([
   ["GET", "/sections/nope/threads", undefined, 404], ["GET", "/threads/nope/events", undefined, 404], ["POST", "/threads/nope/stop", undefined, 204],
   ["POST", "/messages/nope/retry", undefined, 404], ["GET", "/selections/..%2F..%2Fx/image", undefined, 404],

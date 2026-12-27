@@ -1,11 +1,16 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { NewSide, Question } from "../../shared/contracts.ts";
+import { BookSetting, NewSide, Question } from "../../shared/contracts.ts";
 import type { StudyService } from "../study/service.ts";
 import { readBody } from "./respond.ts";
 
 export function threadRoutes({ study }: { study: StudyService }): Hono {
   return new Hono()
+    .get("/books/:id/setting", (c) => c.json(study.setting(c.req.param("id"))))
+    .put("/books/:id/setting", async (c) => {
+      study.saveSetting(c.req.param("id"), await readBody(c, BookSetting));
+      return c.body(null, 204);
+    })
     .get("/sections/:id/threads", (c) => {
       const id = c.req.param("id");
       return c.json({ main: study.mainThread(id), sides: study.listSides(id) });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
 import { ApiFailure, messageOf, type Api } from "./api.ts";
+import { BookSettings } from "./BookSettings.tsx";
 import { Chat, type Attached } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { openPdf, type PdfSource } from "./pdf.ts";
@@ -20,6 +21,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [sectionsRound, setSectionsRound] = useState(0);
   const [openId, setOpenId] = useState(() => recall(`section:${book.id}`));
   const [showContents, setShowContents] = useState(openId === null);
+  const [showSettings, setShowSettings] = useState(false);
   const [target, setTarget] = useState(() => ({ page: Math.min(book.pageCount, Number(recall(`page:${book.id}`)) || 1) }));
   const [page, setPage] = useState(target.page);
   const [attached, setAttached] = useState<Attached | null>(null);
@@ -86,8 +88,12 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
         <section className="study" aria-label="学习">
           <div className="study-bar">
             <h2>{open?.title ?? "选一节开始"}</h2>
-            <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+            <div className="row">
+              <button type="button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}>设定</button>
+              <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+            </div>
           </div>
+          {showSettings && <BookSettings api={api} bookId={book.id} onSaved={() => setShowSettings(false)} />}
           {showContents && !sections && (
             <div className="study-body">{sectionsProblem
               ? <p role="alert" className="problem">{sectionsProblem} <button type="button" onClick={() => setSectionsRound((n) => n + 1)}>重新读取目录</button></p>
@@ -98,11 +104,11 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
                 onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
             : !showContents && !open && <div className="study-body">
                 {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)} />}
-                <p className="hint">先在目录里选一节，就可以听讲解和提问。</p>
+                <p className="hint">先在目录里选一节，就可以提问。</p>
               </div>}
           {open && (   // stays while the contents are shown, so that a half-typed question is not lost
             <div className="chat-place" hidden={showContents}>
-              <Chat key={open.id} api={api} section={open} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
+              <Chat key={open.id} api={api} section={open} page={page} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
             </div>
           )}
         </section>} />

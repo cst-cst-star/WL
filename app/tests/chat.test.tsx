@@ -31,7 +31,7 @@ function setup({ talk = {}, sides = [], attached = null, ...replace }: { talk?: 
   };
   const onAttach = vi.fn();
   const onPage = vi.fn();
-  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} attached={now} onAttach={onAttach} onPage={onPage} />;
+  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} attached={now} onAttach={onAttach} onPage={onPage} />;
   const { rerender } = render(view(attached));
   return { api, onAttach, onPage, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
 }
@@ -41,13 +41,13 @@ beforeEach(() => { Element.prototype.scrollTo = () => {}; });
 afterEach(cleanup);
 
 test("formulas are typeset, also in the notation models prefer", () => {
-  const { container } = render(<Markdown text={"由 $x^2$ 与 \\(y\\) 得\n\\[\nz\n\\]"} />);
+  const { container } = render(<Markdown text={"由 $x^2$ 与 \\(y\\) 得\n\\[\nz\n\\]"} files={[]} />);
   expect(container.querySelectorAll(".katex")).toHaveLength(3);
   expect(container.querySelectorAll(".katex-display")).toHaveLength(1);
 });
 
 test("HTML and pictures in an answer stay words, and links are harmless", () => {
-  const { container } = render(<Markdown text={"<img src=x onerror=alert(1)> 类型 vector<int> <b>粗</b>\n\n<script>alert(1)</script>\n\n![图](https://evil.example/p.png) [点](javascript:alert(1)) **结论：**对"} />);
+  const { container } = render(<Markdown text={"<img src=x onerror=alert(1)> 类型 vector<int> <b>粗</b>\n\n<script>alert(1)</script>\n\n![图](https://evil.example/p.png) [点](javascript:alert(1)) **结论：**对"} files={[]} />);
   expect(container.querySelector("img, script, b, iframe")).toBeNull();
   expect(container.textContent).toContain("vector<int>");
   expect(container.textContent).toContain("<img src=x onerror=alert(1)>");
@@ -55,21 +55,55 @@ test("HTML and pictures in an answer stay words, and links are harmless", () => 
   expect(container.querySelector("strong, [data-streamdown=strong]")?.textContent).toBe("结论");
 });
 
-test("an empty conversation offers to begin, and one with an answer to go on", async () => {
+test("an empty conversation only says what can be done; an answer grows as it arrives and can be stopped", async () => {
   const { api, tell } = setup();
-  await userEvent.click(await screen.findByRole("button", { name: "开始讲这一节" }));
-  expect(api.ask).toHaveBeenCalledWith("main", "从头开始讲这一节", null);
-  tell("main", { type: "message", message: message("main", 0, "从头开始讲这一节") });
+  await screen.findByText(/直接提问/);
+  expect(screen.queryByRole("button", { name: /开始讲|继续讲/ })).toBeNull();
+  tell("main", { type: "message", message: message("main", 0, "讲") });
   tell("main", { type: "message", message: message("main", 1, "", { status: "streaming" }) });
-  expect(screen.queryByRole("button", { name: "继续讲" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "停止" }));
   expect(api.stop).toHaveBeenCalledWith("main");
   tell("main", { type: "delta", messageId: "main-1", text: "间接" });
   tell("main", { type: "delta", messageId: "main-1", text: "寻址" });
   await screen.findByText("间接寻址");
-  tell("main", { type: "message", message: message("main", 1, "间接寻址") });
-  await userEvent.click(screen.getByRole("button", { name: "继续讲" }));
-  expect(api.ask).toHaveBeenLastCalledWith("main", "继续讲下一点", null);
+});
+
+test("what the AI did is shown before it has said anything, and pages lead to the book", async () => {
+  const { onPage, tell } = setup();
+  await box();
+  tell("main", { type: "message", message: message("main", 0, "讲") });
+  const version = "a".repeat(64);
+  tell("main", { type: "message", message: message("main", 1, "", { status: "streaming", files: [{ name: "arp.html", version }], steps: [
+    { kind: "contents", failed: false }, { kind: "pages", from: 159, to: 160, failed: false }, { kind: "pages", from: 3, to: 3, failed: true }, { kind: "book", words: "广播", failed: false },
+    { kind: "web", query: "ARP 协议", url: null, failed: false }, { kind: "web", query: null, url: "https://example.org/arp", failed: false },
+    { kind: "history", words: null, failed: false }, { kind: "write", name: "arp.html", failed: false }, { kind: "write", name: "../x", failed: true }] }) });
+  const list = screen.getByRole("list", { name: "AI 做了什么" });
+  expect([...list.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+    "看了目录", "翻了第 159–160 页", "翻了第 3 页（没成功）", "在书里找“广播”", "搜了网页：ARP 协议", "打开了网页 example.org", "查了学习记录", "写了文件 arp.html", "写了文件 ../x（没成功）"]);
+  await userEvent.click(within(list).getByRole("button", { name: "第 159–160 页" }));
+  expect(onPage).toHaveBeenCalledWith(159);
+  expect(within(list).getByRole<HTMLAnchorElement>("link", { name: "arp.html" }).getAttribute("href")).toBe(`/api/files/${version}/arp.html`);
+});
+
+test.each([[{ input: 9000, cached: 4600, output: 400 }, "约 1.4 万 token"], [{ input: 9000, cached: 400, output: 420 }, "约 9,800 token"]])("sources can be opened, and %j is shown as %s", async (usage, words) => {
+  setup({ talk: { main: [message("main", 0, "一"), message("main", 1, "答", { usage, sources: [{ url: "https://example.org/arp", title: "ARP 详解" }] })] } });
+  const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "ARP 详解" });
+  expect([link.href, link.target, link.rel]).toEqual(["https://example.org/arp", "_blank", "noopener noreferrer"]);
+  expect(screen.getByText(words)).toBeTruthy();
+});
+
+test("files an answer points to open as they were then; others stay words", () => {
+  const files = [{ name: "图/arp.html", version: "b".repeat(64) }];
+  const text = "![过程](图/arp.html)\n\n[打开](sandbox:/mnt/data/%E5%9B%BE/arp.html)\n\n[没有](none.html) [网页](https://example.org/)";
+  const { rerender, container } = render(<Markdown text={text} files={[]} />);
+  expect(container.querySelectorAll("a")).toHaveLength(1);
+  expect(container.textContent).toContain("没有");
+  rerender(<Markdown text={text} files={files} />);
+  const links = [...container.querySelectorAll("a")];
+  expect(links.map((link) => link.textContent)).toEqual(["过程", "打开", "网页"]);
+  expect(new URL(links[0]?.href ?? "").pathname).toBe(`/api/files/${"b".repeat(64)}/${encodeURIComponent("图/arp.html")}`);
+  for (const link of links) expect([link.target, link.rel]).toEqual(["_blank", expect.stringContaining("noopener")]);
+  expect(container.querySelector("img, iframe")).toBeNull();
 });
 
 test("Enter sends, Shift+Enter does not, and neither does Enter that confirms a Chinese word", async () => {
@@ -79,7 +113,7 @@ test("Enter sends, Shift+Enter does not, and neither does Enter that confirms a 
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
   expect(api.ask).not.toHaveBeenCalled();
   await userEvent.type(input, "{Enter}");
-  expect(api.ask).toHaveBeenCalledWith("main", "为什么\n呢", null);
+  expect(api.ask).toHaveBeenCalledWith("main", "为什么\n呢", null, 7);
   await waitFor(() => expect(input.value).toBe(""));
 });
 
@@ -95,14 +129,13 @@ test("a selection can go to the main conversation or become a side question, als
   const { api, onAttach } = setup({ attached: { selection: PICKED } });
   await box();
   expect(screen.getByText("间接寻址")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "继续讲" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "问主对话" }));
-  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", PICKED);
+  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", PICKED, 7);
   await waitFor(() => expect(onAttach).toHaveBeenCalledWith(null));
   await userEvent.type(await box(), "它是什么");
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
   expect(api.openSide).toHaveBeenCalledWith("s", { selection: PICKED });
-  await waitFor(() => expect(api.ask).toHaveBeenLastCalledWith("side", "它是什么", null));
+  await waitFor(() => expect(api.ask).toHaveBeenLastCalledWith("side", "它是什么", null, 7));
   await screen.findByRole("dialog", { name: "侧问" });
 });
 
@@ -115,7 +148,7 @@ test("a side question that could not be sent is not opened twice when sent again
   const dialog = await screen.findByRole("dialog", { name: "侧问" });
   expect(within(dialog).getByLabelText<HTMLTextAreaElement>("追问").value).toBe("它是什么");
   await userEvent.click(within(dialog).getByRole("button", { name: "发送" }));
-  expect(ask).toHaveBeenLastCalledWith("side", "它是什么", null);
+  expect(ask).toHaveBeenLastCalledWith("side", "它是什么", null, 7);
   expect(api.openSide).toHaveBeenCalledTimes(1);
 });
 
@@ -186,7 +219,7 @@ test("a conversation that cannot be loaded says so and can be loaded again", asy
   setup({ threads });
   await screen.findByText("连不上 WL。");
   await userEvent.click(screen.getByRole("button", { name: "重新读取" }));
-  await screen.findByRole("button", { name: "开始讲这一节" });
+  await box();
 });
 
 test("the main conversation does not move while a side question lies over it, nor when that is closed", async () => {

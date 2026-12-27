@@ -89,6 +89,11 @@ p.page-note { color: var(--red); font-size: 0.875rem; }
 .study-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem 1.2rem; background: var(--paper); }
 .study-bar h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
 .study-body { flex: 1; overflow: auto; padding: 1.2rem; }
+.book-settings { display: grid; gap: 0.5rem; padding: 0.9rem 1.2rem; background: var(--paper); border-bottom: 1px solid var(--desk-edge); overflow: auto; max-height: 60vh; }
+.book-settings label:first-child { display: grid; gap: 0.3rem; }
+.book-settings textarea { width: 100%; resize: vertical; }
+.book-settings .switch { justify-self: start; }
+.book-settings code { overflow-wrap: anywhere; user-select: all; }
 .contents { flex: 1; overflow: auto; padding: 0.6rem 1.2rem 2rem; }
 .contents ul { margin-bottom: 0.8rem; }
 .contents li { display: flex; align-items: baseline; }
@@ -119,6 +124,9 @@ blockquote { margin: 0; }
 .answer-end { display: flex; align-items: baseline; gap: 0.8rem; margin-top: 0.6rem; }
 .answer .settings { margin-top: 1rem; padding: 0.9rem; background: var(--paper); border-radius: 5px; }
 .sources { font-size: 0.8125rem; color: var(--faded); margin-top: 0.4rem; }
+.sources ul { display: flex; flex-wrap: wrap; gap: 0.1rem 1rem; }
+.sources a, .steps a { color: var(--pen); overflow-wrap: anywhere; }
+.steps { font-size: 0.8125rem; color: var(--faded); margin-bottom: 0.7rem; border-inline-start: 1px solid var(--desk-edge); padding-inline-start: 0.8rem; }
 .composer { display: grid; gap: 0.5rem; padding: 0.7rem 1.2rem 0.9rem; background: var(--paper); border-top: 1px solid var(--desk-edge); }
 .composer .before:empty { display: none; }
 .composer textarea { width: 100%; resize: vertical; max-height: 40vh; }

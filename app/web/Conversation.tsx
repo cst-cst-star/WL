@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { Message, StudyEvent } from "../shared/contracts.ts";
+import type { FileRef, Message, StudyEvent } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
 import { Markdown } from "./Markdown.tsx";
 import { Settings } from "./Settings.tsx";
+import { Origins, Steps } from "./Steps.tsx";
 
 const NEEDS_SETTINGS = new Set(["not_connected", "login_expired", "key_missing", "model_not_chosen", "model_unknown"]);
 const NEAR_END_PX = 80;
+const NO_FILES: FileRef[] = [];
 
 export function applyEvent(messages: Message[], event: StudyEvent): Message[] {
   if (event.type === "snapshot") return event.messages;
@@ -85,7 +87,7 @@ export function Picked({ page, text, image }: { page: number; text: string; imag
   return (
     <blockquote className="picked">
       {image && <img src={image} alt={`第 ${page} 页的截图`} loading="lazy" />}
-      {text && <Markdown text={text} />}
+      {text && <Markdown text={text} files={NO_FILES} />}
     </blockquote>
   );
 }
@@ -94,11 +96,13 @@ function Answer({ message, onPage, children }: { message: Message; onPage: (page
   const pages = [...new Set(message.citations.map(({ page }) => page))].toSorted((a, b) => a - b);
   return (
     <article className="answer" aria-busy={message.status === "streaming"}>
-      <div data-answer={message.id}>{message.text && <Markdown text={message.text} />}</div>
+      <Steps steps={message.steps} files={message.files} onPage={onPage} />
+      <div data-answer={message.id}>{message.text && <Markdown text={message.text} files={message.files} />}</div>
       {message.status === "streaming" && !message.text && <p className="hint">正在想</p>}
       {pages.length > 0 && (
         <p className="sources">出处 {pages.map((page) => <button key={page} type="button" className="quiet" onClick={() => onPage(page)}>第 {page} 页</button>)}</p>
       )}
+      <Origins sources={message.sources} usage={message.usage} />
       {children}
     </article>
   );
