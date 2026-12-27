@@ -65,7 +65,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
   await vi.waitFor(() => expect(wl.queue.blocks(book.id, 1, 2)).toHaveLength(2));
   const { main } = await wl.send<{ main: Thread }>("GET", `/sections/${section?.id}/threads`);
 
-  await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, page: 1 });
+  await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1 });
   const first = await wl.answered(main.id);
   expect(first).toMatchObject({
     text: "主线回答\n\n![过程](arp.html)", sources: [{ url: "https://example.org/arp" }], files: [{ name: "arp.html" }], usage: { input: 180, cached: 120, output: 21 },
@@ -76,7 +76,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
   expect(page.headers.get("content-security-policy")).toMatch(/^sandbox allow-scripts; default-src 'none'/);
 
   const side = await wl.send<Thread>("POST", `/sections/${section?.id}/sides`, { messageId: first.id, quote: "主线" });
-  await wl.send("POST", `/threads/${side.id}/messages`, { text: "再短一点", selection: null, page: 1 });
+  await wl.send("POST", `/threads/${side.id}/messages`, { text: "再短一点", selection: null, quote: null, page: 1 });
   await wl.answered(side.id);
   expect(words(3)).toEqual([["user", "<quoted_answer>\n主线\n</quoted_answer>"], ["user", "再短一点"]]);
   await wl.send("POST", `/threads/${side.id}/stop`);
@@ -85,7 +85,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
 
   wl = start(dir);
   onTestFinished(() => wl.stop());
-  await wl.send("POST", `/threads/${main.id}/messages`, { text: "继续", selection: null, page: 2 });
+  await wl.send("POST", `/threads/${main.id}/messages`, { text: "继续", selection: null, quote: null, page: 2 });
   await wl.answered(main.id);
   expect(words(4)).toEqual([["user", "ARP 是什么？"], ["assistant", "主线回答\n\n![过程](arp.html)"], ["user", "继续"]]);
   expect(calls.at(-1)?.body).not.toContain("web_search");

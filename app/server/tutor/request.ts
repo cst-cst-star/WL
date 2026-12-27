@@ -2,7 +2,7 @@ import type { ChatTurn } from "./model.ts";
 
 /** What the learner picked in the book. `image` is a data URL. */
 export type Picked = { page: number; text: string; image: string | null };
-export type PastTurn = { role: "user" | "assistant"; text: string; picked: Picked | null };
+export type PastTurn = { role: "user" | "assistant"; text: string; picked: Picked | null; /** Words of an answer it is about. */ quote: string | null };
 type Input = {
   /** What a side question started from. */
   origin: { picked: Picked } | { quote: string } | null;
@@ -24,11 +24,12 @@ export function buildTurns({ origin, history, question, maxHistoryChars = MAX_HI
   const pickedBefore = history.slice(0, first).some((turn) => turn.picked);
   const turns = said.map((turn): ChatTurn => ({ role: turn.role, text: textOf(turn), images: turn === latest && turn.picked?.image ? [turn.picked.image] : [] }));
   if (!origin) return turns;
-  if ("quote" in origin) return [{ role: "user", text: wrap("quoted_answer", "", origin.quote), images: [] }, ...turns];
+  if ("quote" in origin) return [{ role: "user", text: quoted(origin.quote), images: [] }, ...turns];
   return [{ role: "user", text: selection(origin.picked), images: !latest && !pickedBefore && origin.picked.image ? [origin.picked.image] : [] }, ...turns];
 }
 
-const textOf = ({ text, picked }: PastTurn) => picked ? `${selection(picked)}\n\n${text}` : text;
+const textOf = ({ text, picked, quote }: PastTurn) => [picked && selection(picked), quote && quoted(quote), text].filter((part) => part !== null).join("\n\n");
+const quoted = (words: string) => wrap("quoted_answer", "", words);
 const selection = ({ page, text }: Picked) => wrap("selection", ` page="${page}"`, text);
 
 /** Text from outside must not be able to close the tag it stands in. */

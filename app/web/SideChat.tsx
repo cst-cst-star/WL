@@ -16,11 +16,11 @@ export function SideChat({ api, thread, draft, page, onClose, onPage }: Props) {
         <h3>侧问</h3>
         <button type="button" onClick={onClose}>关闭侧问</button>
       </div>
-      <div className="side-origin">
-        {origin && ("selection" in origin
+      {origin && <div className="side-origin">
+        {"selection" in origin
           ? <Picked page={origin.selection.page} text={origin.selection.text} image={origin.selection.hasImage ? api.selectionImageUrl(origin.selection.id) : null} />
-          : <blockquote className="picked">{origin.quote}</blockquote>)}
-      </div>
+          : <blockquote className="picked">{origin.quote}</blockquote>}
+      </div>}
       {trouble && <p role="alert" className="problem banner">{trouble}</p>}
       <Talk api={api} messages={messages ?? []} onPage={onPage} />
       <Composer label="追问" placeholder="接着这个小问题问" streaming={streaming} draft={draft} focused onStop={() => api.stop(thread.id)}

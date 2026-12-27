@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide, type SelectionInput } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide } from "../shared/contracts.ts";
+
+/** What the next question is about: something picked in the book, or words of an answer. */
+export type Attached = NonNullable<NewSide>;
 
 /** A request the server refused or could not answer. `message` is ready to show. */
 export class ApiFailure extends Error {
@@ -85,8 +88,11 @@ export const api = {
   saveSetting: (bookId: string, setting: BookSetting) => call(Nothing, "PUT", `/books/${bookId}/setting`, setting),
   threads: (sectionId: string) => call(z.object({ main: Thread }), "GET", `/sections/${sectionId}/threads`),
   events,
-  openSide: (sectionId: string, from: NewSide) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
-  ask: async (threadId: string, text: string, selection: SelectionInput | null, page: number) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection, page }); },
+  openSide: (sectionId: string, from: Attached | null) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
+  ask: async (threadId: string, text: string, attached: Attached | null, page: number) => {
+    const about = !attached ? { selection: null, quote: null } : "selection" in attached ? { ...attached, quote: null } : { selection: null, quote: attached };
+    await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, ...about, page });
+  },
   stop: (threadId: string) => call(Nothing, "POST", `/threads/${threadId}/stop`),
   retryAnswer: (messageId: string) => call(Nothing, "POST", `/messages/${messageId}/retry`),
   selectionImageUrl: (selectionId: string) => `/api/selections/${selectionId}/image`,

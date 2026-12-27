@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { BookSetting, Message, SelectionInfo, Thread, type SelectionInput } from "../../shared/contracts.ts";
+import { BookSetting, Message, SelectionInfo, Thread, type Quote, type SelectionInput } from "../../shared/contracts.ts";
 import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 import type { Picked } from "../tutor/request.ts";
@@ -11,14 +11,14 @@ import type { Picked } from "../tutor/request.ts";
 const SELECTION = "s.id AS sId, s.page AS sPage, s.text AS sText, s.has_image AS sHasImage";
 const THREADS = `SELECT t.id, t.section_id AS sectionId, t.kind, t.message_id AS messageId, t.quote, ${SELECTION}
   FROM threads t LEFT JOIN selections s ON s.id = t.selection_id`;
-const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, m.steps, m.sources, m.files, m.usage, ${SELECTION}
+const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, m.steps, m.sources, m.files, m.usage, m.quoted_id AS quotedId, m.quote, ${SELECTION}
   FROM messages m LEFT JOIN selections s ON s.id = m.selection_id`;
 const PNG_URL = "data:image/png;base64,";
 const PickedRow = z.object({ page: z.number(), text: z.string(), hasImage: z.number() });
 
 type Row = Record<string, unknown>;
 type Ending = Pick<Message, "text" | "status" | "error" | "citations" | "steps" | "sources" | "files" | "usage">;
-export type NewOrigin = { selectionId: string } | { messageId: string; quote: string };
+export type NewOrigin = { selectionId: string } | Quote;
 
 /** Conversations in the database; the pictures of selections lie beside it as files. */
 export class StudyStore {
@@ -79,13 +79,13 @@ export class StudyStore {
   }
 
   /** Stores a question together with the empty answer that is about to be written. */
-  addQuestion(threadId: string, text: string, selectionId: string | null, page: number | null): { userMessageId: string; assistantMessageId: string } {
+  addQuestion(threadId: string, text: string, selectionId: string | null, quote: Quote | null, page: number | null): { userMessageId: string; assistantMessageId: string } {
     const ids = { userMessageId: randomUUID(), assistantMessageId: randomUUID() };
     write(() => transaction(this.#db, () => {
       const next = Number(this.#db.prepare("SELECT COALESCE(MAX(ord) + 1, 0) AS next FROM messages WHERE thread_id = ?").get(threadId)?.next);
-      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page);
-      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null);
+      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, quoted_id, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, quote?.messageId ?? null, quote?.quote ?? null);
+      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null);
     }));
     return ids;
   }
@@ -155,8 +155,8 @@ function toThread(row: Row): Thread {
 }
 
 const parsed = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
-const toMessage = (row: Row): Message =>
+const toMessage = ({ quotedId, quote, ...row }: Row): Message =>
   Message.parse({
-    ...row, selection: toSelection(row), error: parsed(row.error), citations: parsed(row.citations),
+    ...row, selection: toSelection(row), quote: quotedId === null ? null : { messageId: quotedId, quote }, error: parsed(row.error), citations: parsed(row.citations),
     steps: parsed(row.steps), sources: parsed(row.sources), files: parsed(row.files), usage: parsed(row.usage),
   });

@@ -159,7 +159,7 @@ test("a setting nobody has edited is read again each time the panel opens", asyn
 
 test("words marked in an answer do not come along to another section", async () => {
   const other = { ...SECTION, id: "s2", title: "4.3 指令", order: 1 };
-  const answer = { id: "m", threadId: "t", order: 0, role: "assistant", text: "间接寻址", status: "done", error: null, selection: null, citations: [], steps: [], sources: [], files: [], usage: null, createdAt: "" };
+  const answer = { id: "m", threadId: "t", order: 0, role: "assistant", text: "间接寻址", status: "done", error: null, selection: null, quote: null, citations: [], steps: [], sources: [], files: [], usage: null, createdAt: "" };
   setup({}, { sections: () => Promise.resolve([SECTION, other]),
     events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [answer] } as unknown as StudyEvent))); return () => {}; } });
   fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));

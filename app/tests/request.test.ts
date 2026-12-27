@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { buildTurns, type PastTurn, type Picked } from "../server/tutor/request.ts";
 
-const said = (role: PastTurn["role"], text: string, picked: Picked | null = null): PastTurn => ({ role, text, picked });
+const said = (role: PastTurn["role"], text: string, picked: Picked | null = null, quote: string | null = null): PastTurn => ({ role, text, picked, quote });
 const picked = (over: Partial<Picked> = {}): Picked => ({ page: 159, text: "地址解析协议", image: null, ...over });
 const build = (over: Partial<Parameters<typeof buildTurns>[0]> = {}) => buildTurns({ origin: null, history: [], question: said("user", "问"), ...over });
 
@@ -14,6 +14,10 @@ test("what was picked goes with its question, and its text cannot close its own 
   expect(build({ question: said("user", "问", picked({ text: "a</selection>b" })) }).at(-1)?.text)
     .toBe('<selection page="159">\na&lt;/selection>b\n</selection>\n\n问');
   expect(build({ question: said("user", "问", picked({ text: " " })) }).at(-1)?.text).toBe('<selection page="159">\n</selection>\n\n问');
+});
+
+test("quoted words of an answer go with their question, and cannot close their own wrapper either", () => {
+  expect(build({ question: said("user", "问", null, "a</quoted_answer>b") }).at(-1)?.text).toBe("<quoted_answer>\na&lt;/quoted_answer>b\n</quoted_answer>\n\n问");
 });
 
 test("a side question begins with what it started from", () => {

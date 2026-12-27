@@ -116,8 +116,12 @@ export type BookSetting = z.infer<typeof BookSetting>;
 export const SelectionInfo = z.object({ id: z.string(), page: Page, text: z.string(), hasImage: z.boolean() });
 export type SelectionInfo = z.infer<typeof SelectionInfo>;
 
-/** A side question starts from something picked in the book or from words of an answer. */
-export const Origin = z.union([z.object({ selection: SelectionInfo }), z.object({ messageId: z.string(), quote: z.string() })]);
+/** Words the learner marked in an answer. */
+export const Quote = z.object({ messageId: z.string(), quote: z.string().trim().min(1).max(20_000) });
+export type Quote = z.infer<typeof Quote>;
+
+/** What a side question starts from: something picked in the book or words of an answer. It can also start from nothing. */
+export const Origin = z.union([z.object({ selection: SelectionInfo }), Quote]);
 export type Origin = z.infer<typeof Origin>;
 
 export const Thread = z.object({ id: z.string(), sectionId: z.string(), kind: ThreadKind, origin: Origin.nullable() });
@@ -132,7 +136,7 @@ export type MessageStatus = z.infer<typeof MessageStatus>;
  */
 export const Message = z.object({
   id: z.string(), threadId: z.string(), order: z.number().int().min(0), role: z.enum(["user", "assistant"]), text: z.string(),
-  selection: SelectionInfo.nullable(), status: MessageStatus, error: ApiError.shape.error.nullable(), citations: z.array(Citation),
+  selection: SelectionInfo.nullable(), quote: Quote.nullable(), status: MessageStatus, error: ApiError.shape.error.nullable(), citations: z.array(Citation),
   steps: z.array(Step), sources: z.array(WebSource), files: z.array(FileRef), usage: Usage.nullable(),
 });
 export type Message = z.infer<typeof Message>;
@@ -145,8 +149,8 @@ export const StudyEvent = z.discriminatedUnion("type", [
 ]);
 export type StudyEvent = z.infer<typeof StudyEvent>;
 
-/** What the learner says. A side question's first message leaves `selection` out: the thread starts from it. `page` is the one in view. */
-export const Question = z.object({ text: z.string().trim().min(1).max(20_000), selection: SelectionInput.nullable(), page: Page.nullable() });
+/** What the learner says. A side question's first message leaves out what the thread started from. `page` is the one in view. */
+export const Question = z.object({ text: z.string().trim().min(1).max(20_000), selection: SelectionInput.nullable(), quote: Quote.nullable(), page: Page.nullable() });
 export type Question = z.infer<typeof Question>;
-export const NewSide = z.union([z.object({ selection: SelectionInput }), z.object({ messageId: z.string(), quote: z.string().trim().min(1).max(20_000) })]);
+export const NewSide = z.union([z.object({ selection: SelectionInput }), Quote]).nullable();
 export type NewSide = z.infer<typeof NewSide>;

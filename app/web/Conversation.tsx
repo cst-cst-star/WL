@@ -74,10 +74,11 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
   );
 }
 
-function Asked({ api, message: { text, selection } }: { api: Api; message: Message }) {
+function Asked({ api, message: { text, selection, quote } }: { api: Api; message: Message }) {
   return (
     <div className="asked">
       {selection && <Picked page={selection.page} text={selection.text} image={selection.hasImage ? api.selectionImageUrl(selection.id) : null} />}
+      {quote && <blockquote className="picked">{quote.quote}</blockquote>}
       <p>{text}</p>
     </div>
   );
@@ -125,7 +126,7 @@ export function quoteOf(selected: Selection | null): { messageId: string; quote:
 }
 
 /** `fallback` is asked when nothing was typed; without it, something has to be typed. */
-type Action = { name: string; fallback?: string; blocked?: boolean; run: (text: string) => Promise<void> };
+type Action = { name: string; fallback?: string | undefined; blocked?: boolean; run: (text: string) => Promise<void> };
 export type Draft = { text: string; problem: string | null };
 type ComposerProps = { label: string; placeholder: string; actions: Action[]; streaming: boolean; onStop: () => Promise<void>; draft?: Draft; children?: ReactNode;
   box?: Ref<HTMLTextAreaElement>; /** Whether typing starts here as soon as it is shown. */ focused?: boolean;

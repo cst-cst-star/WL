@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
-import { ApiFailure, messageOf, type Api } from "./api.ts";
+import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
 import { BookSettings } from "./BookSettings.tsx";
-import { Chat, type Attached } from "./Chat.tsx";
+import { Chat } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { openPdf, type PdfSource } from "./pdf.ts";
 import { Reader } from "./Reader.tsx";

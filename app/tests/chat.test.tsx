@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Message, Section, SelectionInput, StudyEvent, Thread } from "../shared/contracts.ts";
-import { ApiFailure, type Api } from "../web/api.ts";
-import { Chat, type Attached } from "../web/Chat.tsx";
+import { ApiFailure, type Api, type Attached } from "../web/api.ts";
+import { Chat } from "../web/Chat.tsx";
 import { Markdown } from "../web/Markdown.tsx";
 
 const SECTION: Section = { id: "s", bookId: "b", title: "4.2 寻址方式", level: 1, order: 0, startPage: 2, endPage: 3, source: "outline" };
@@ -12,7 +12,7 @@ const MAIN: Thread = { id: "main", sectionId: "s", kind: "main", origin: null };
 const PICKED: SelectionInput = { page: 2, bbox: [0, 0, 1, 1], blockIds: ["x"], text: "间接寻址", image: null };
 const SIDE: Thread = { id: "side", sectionId: "s", kind: "side", origin: { selection: { id: "sel", page: 2, text: "间接寻址", hasImage: false } } };
 const message = (threadId: string, order: number, text: string, over: Partial<Message> = {}): Message => ({
-  id: `${threadId}-${order}`, threadId, order, role: order % 2 ? "assistant" : "user", text, selection: null, status: "done", error: null, citations: [], steps: [], sources: [], files: [], usage: null, ...over,
+  id: `${threadId}-${order}`, threadId, order, role: order % 2 ? "assistant" : "user", text, selection: null, quote: null, status: "done", error: null, citations: [], steps: [], sources: [], files: [], usage: null, ...over,
 });
 
 function setup({ talk = {}, attached = null, ...replace }: { talk?: Record<string, Message[]>; attached?: Attached | null } & Partial<Api> = {}) {
@@ -70,7 +70,7 @@ test("an empty conversation only says what can be done; an answer grows as it ar
 
 test("what the AI did is shown before it has said anything, and pages lead to the book", async () => {
   const { onPage, tell } = setup();
-  await box();
+  await screen.findByText(/直接提问/);   // the snapshot is there, and will not replace what is told next
   tell("main", { type: "message", message: message("main", 0, "讲") });
   const version = "a".repeat(64);
   tell("main", { type: "message", message: message("main", 1, "", { status: "streaming", files: [{ name: "arp.html", version }], steps: [
@@ -130,7 +130,7 @@ test("a selection can go to the main conversation or become a side question, als
   await box();
   expect(screen.getByText("间接寻址")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "问主对话" }));
-  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", PICKED, 7);
+  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", { selection: PICKED }, 7);
   await waitFor(() => expect(onAttach).toHaveBeenCalledWith(null));
   await userEvent.type(await box(), "它是什么");
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
@@ -152,7 +152,7 @@ test("a side question that could not be sent is not opened twice when sent again
   expect(api.openSide).toHaveBeenCalledTimes(1);
 });
 
-test("words of an answer can start a side question, but not go to the main conversation", async () => {
+test("words of an answer can go to the main conversation or start a side question", async () => {
   const { api, onAttach, attach } = setup({ talk: { main: [message("main", 0, "讲"), message("main", 1, "间接寻址需要两次访存")] } });
   const answer = await screen.findByText("间接寻址需要两次访存");
   const range = document.createRange();
@@ -164,9 +164,39 @@ test("words of an answer can start a side question, but not go to the main conve
   const quote = { messageId: "main-1", quote: "两次访存" };
   expect(onAttach).toHaveBeenCalledWith(quote);
   attach(quote);
-  expect(screen.queryByRole("button", { name: "问主对话" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "问主对话" }));
+  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", quote, 7);
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
   expect(api.openSide).toHaveBeenCalledWith("s", quote);
+});
+
+test("without anything picked, a question can go either way too, but has to be typed", async () => {
+  const { api } = setup({ openSide: vi.fn(() => Promise.resolve({ ...SIDE, origin: null })) });
+  const input = await box();
+  const names = ["侧问", "问主对话"];
+  for (const name of names) expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+  await userEvent.type(input, "随便问问");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  const dialog = await screen.findByRole("dialog", { name: "侧问" });
+  expect(api.openSide).toHaveBeenCalledWith("s", null);
+  expect(api.ask).toHaveBeenLastCalledWith("side", "随便问问", null, 7);
+  expect(dialog.querySelector(".side-origin")).toBeNull();
+  await userEvent.type(input, "主线{Enter}");
+  expect(api.ask).toHaveBeenLastCalledWith("main", "主线", null, 7);
+});
+
+test("a side question can be asked while the main answer is being written, with nothing picked", async () => {
+  const { api } = setup({ talk: { main: [message("main", 0, "讲"), message("main", 1, "一段", { status: "streaming" })] } });
+  await screen.findByText("一段");
+  await userEvent.type(await box(), "随便问问");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "问主对话" }).disabled).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  await waitFor(() => expect(api.openSide).toHaveBeenCalledWith("s", null));
+});
+
+test("a question shows the words of an answer it was about", async () => {
+  setup({ talk: { main: [message("main", 0, "为什么", { quote: { messageId: "x", quote: "两次访存" } })] } });
+  expect((await screen.findByText("两次访存")).closest("blockquote")).toBeTruthy();
 });
 
 test.each([["failed", ""], ["interrupted", "一半"]] as const)("an answer that %s says why and can be tried again; an earlier one cannot", async (status, text) => {
@@ -264,6 +294,6 @@ test("what is typed while a question is on its way is not lost", async () => {
   await userEvent.type(input, "第二问");
   expect(input.value).toBe("第二问");
   arrived();
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "发送" }).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "问主对话" }).disabled).toBe(false));
   expect(input.value).toBe("第二问");
 });

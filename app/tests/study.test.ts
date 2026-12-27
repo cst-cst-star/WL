@@ -4,7 +4,7 @@ import { WlError } from "../server/errors.ts";
 import { PNG, picked, settle, study } from "./fixtures/study.ts";
 
 const NO_WORK = { steps: [], sources: [], files: [], usage: null };
-const ask = (text: string) => ({ text, selection: null, page: null });
+const ask = (text: string) => ({ text, selection: null, quote: null, page: null });
 const USED = { input: 10, cached: 4, output: 2 };
 const quota = () => new WlError("resource", "quota_exceeded", "额度用完了。");
 const code = (name: string) => expect.objectContaining({ code: name }) as unknown;
@@ -13,16 +13,16 @@ test("a question is answered under the learner's own setting and nothing else, a
   const { service, section, asked, open, store, book } = await study();
   const thread = service.mainThread(section.id);
   expect(service.mainThread(section.id)).toEqual(thread);
-  const ids = service.send(thread.id, { text: "为什么", selection: picked({ text: "间接寻址" }), page: 2 });
+  const ids = service.send(thread.id, { text: "为什么", selection: picked({ text: "间接寻址" }), quote: null, page: 2 });
   await settle();
   expect(asked[0]?.request).toMatchObject({ system: "讲完整一些，配上图解、例子和易错点。", webSearch: true });
   expect(asked[0]?.request.turns).toEqual([{ role: "user", text: '<selection page="1">\n间接寻址\n</selection>\n\n为什么', images: [] }]);
   asked[0]?.say("因为 cite"); asked[0]?.say("turn0search1。"); asked[0]?.done();
   await settle();
   expect(open().messages(thread.id)).toEqual([
-    { id: ids.userMessageId, threadId: thread.id, order: 0, role: "user", text: "为什么", status: "done", error: null, citations: [], ...NO_WORK,
+    { id: ids.userMessageId, threadId: thread.id, order: 0, role: "user", text: "为什么", quote: null, status: "done", error: null, citations: [], ...NO_WORK,
       selection: { id: expect.any(String) as string, page: 1, text: "间接寻址", hasImage: false } },
-    { id: ids.assistantMessageId, threadId: thread.id, order: 1, role: "assistant", text: "因为。", status: "done", error: null, citations: [], ...NO_WORK, usage: USED, selection: null },
+    { id: ids.assistantMessageId, threadId: thread.id, order: 1, role: "assistant", text: "因为。", status: "done", error: null, citations: [], ...NO_WORK, usage: USED, selection: null, quote: null },
   ]);
   store.saveSetting(book.id, { text: "", webSearch: false });
   service.send(thread.id, ask("再问"));
@@ -61,7 +61,7 @@ test("a side question starts from nothing but what was picked, while the main an
 test("what the AI did is shown at once and kept with the answer", async () => {
   const { service, section, asked, open, book, workspaces } = await study();
   const { id } = service.mainThread(section.id);
-  service.send(id, { text: "讲", selection: null, page: 2 });
+  service.send(id, { text: "讲", selection: null, quote: null, page: 2 });
   const events: StudyEvent[] = [];
   service.subscribe(id, (event) => events.push(event));
   await settle();
@@ -280,12 +280,48 @@ test("things that do not belong together are refused", async () => {
   const main = service.mainThread(section.id);
   expect(() => service.mainThread("nope")).toThrow(code("section_missing"));
   expect(() => service.messages("nope")).toThrow(code("thread_missing"));
-  expect(() => service.send(main.id, { text: "x", selection: picked({ page: 9 }), page: null })).toThrow(code("bad_selection"));
-  expect(() => service.send(main.id, { text: "x", selection: picked({ blockIds: ["nope"] }), page: null })).toThrow(code("bad_selection"));
+  expect(() => service.send(main.id, { text: "x", selection: picked({ page: 9 }), quote: null, page: null })).toThrow(code("bad_selection"));
+  expect(() => service.send(main.id, { text: "x", selection: picked({ blockIds: ["nope"] }), quote: null, page: null })).toThrow(code("bad_selection"));
   service.send(main.id, ask("x"));
   const question = service.messages(main.id)[0]?.id ?? "";
   expect(() => service.openSide(section.id, { messageId: question, quote: "x" })).toThrow(code("bad_origin"));
   expect(() => service.openSide(other.id, { messageId: service.messages(main.id)[1]?.id ?? "", quote: "x" })).toThrow(code("bad_origin"));
+  const elsewhere = service.mainThread(other.id);
+  expect(() => service.send(elsewhere.id, { ...ask("x"), quote: { messageId: service.messages(main.id)[1]?.id ?? "", quote: "x" } })).toThrow(code("bad_origin"));
+  expect(service.messages(elsewhere.id)).toEqual([]);
+});
+
+test("a side question can start from nothing at all, and still knows nothing of the main conversation", async () => {
+  const { service, section, asked, store, book } = await study();
+  service.send(service.mainThread(section.id).id, ask("主线问题"));
+  const side = service.openSide(section.id, null);
+  expect(side).toMatchObject({ kind: "side", origin: null });
+  service.send(side.id, ask("随便问问"));
+  await settle();
+  expect(asked[1]?.request.system).toBe("");
+  expect(asked[1]?.request.turns).toEqual([{ role: "user", text: "随便问问", images: [] }]);
+  expect(asked[1]?.request.tools.map((tool) => tool.name)).not.toContain("search_history");
+  expect(store.pastConversations(book.id).map(({ thread }) => thread.kind)).toEqual(["main", "side"]);
+});
+
+test("words of an answer can be asked about in the main conversation, and stay with that question", async () => {
+  const { service, section, asked, open } = await study();
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.say("间接寻址需要两次访存。"); asked[0]?.done();
+  await settle();
+  const quote = { messageId: assistantMessageId, quote: "两次访存" };
+  service.send(id, { ...ask("为什么"), quote });
+  await settle();
+  const sent = "<quoted_answer>\n两次访存\n</quoted_answer>\n\n为什么";
+  expect(asked[1]?.request.turns.at(-1)?.text).toBe(sent);
+  asked[1]?.say("因为"); asked[1]?.done();
+  await settle();
+  expect(open().messages(id)[2]).toMatchObject({ text: "为什么", quote, selection: null });
+  service.send(id, ask("继续"));
+  await settle();
+  expect(asked[2]?.request.turns[2]?.text).toBe(sent);
 });
 
 test("a section of one's own that was only opened can still be removed", async () => {
@@ -394,7 +430,7 @@ test("a complete answer keeps its last words, whatever they look like", async ()
 test("what a crash left of an answer is part of the conversation from then on", async () => {
   const { service, section, asked, store } = await study();
   const { id } = service.mainThread(section.id);
-  const { assistantMessageId } = store.addQuestion(id, "先问", null, 1);
+  const { assistantMessageId } = store.addQuestion(id, "先问", null, null, 1);
   store.update(assistantMessageId, { text: "写到一半", citations: [], steps: [], sources: [], files: [], usage: null, status: "streaming", error: null });
   service.send(id, ask("最后一句是什么意思"));
   await settle();

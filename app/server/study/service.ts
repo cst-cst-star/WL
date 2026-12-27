@@ -1,5 +1,5 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, BookSetting, FileRef, Message, NewSide, Question, SelectionInput, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, StudyEvent, Thread } from "../../shared/contracts.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -56,11 +56,8 @@ export class StudyService {
   openSide(sectionId: string, origin: NewSide): Thread {
     const { store, library } = this.#deps;
     const { bookId } = library.getSection(sectionId);
-    if ("selection" in origin) return store.addThread(sectionId, "side", { selectionId: this.#keep(bookId, origin.selection) });
-    const message = store.message(origin.messageId);
-    if (message.role !== "assistant" || store.thread(message.threadId).sectionId !== sectionId) {
-      throw new WlError("data", "bad_origin", "只能对本节的回答提侧问。");
-    }
+    if (origin && "selection" in origin) return store.addThread(sectionId, "side", { selectionId: this.#keep(bookId, origin.selection) });
+    if (origin) this.#checkQuote(sectionId, origin);
     return store.addThread(sectionId, "side", origin);
   }
 
@@ -71,10 +68,11 @@ export class StudyService {
 
   selectionImage(selectionId: string): Buffer { return this.#deps.store.image(selectionId); }
 
-  send(threadId: string, { text, selection, page }: Question): { userMessageId: string; assistantMessageId: string } {
+  send(threadId: string, { text, selection, quote, page }: Question): { userMessageId: string; assistantMessageId: string } {
     const thread = this.#idle(threadId);
     const { bookId } = this.#deps.library.getSection(thread.sectionId);
-    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), page);
+    if (quote) this.#checkQuote(thread.sectionId, quote);
+    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), quote, page);
     this.#publish(threadId, { type: "message", message: this.#deps.store.message(ids.userMessageId) });
     this.#start(thread, ids.assistantMessageId, NOTHING);
     return ids;
@@ -117,6 +115,14 @@ export class StudyService {
     const thread = this.#deps.store.thread(threadId);
     if (this.#running.has(threadId)) throw new WlError("logic", "thread_busy", "上一个问题还在回答，等它答完或先停止。");
     return thread;
+  }
+
+  #checkQuote(sectionId: string, { messageId }: Quote): void {
+    const { store } = this.#deps;
+    const message = store.message(messageId);
+    if (message.role !== "assistant" || store.thread(message.threadId).sectionId !== sectionId) {
+      throw new WlError("data", "bad_origin", "只能引用本节里的回答。");
+    }
   }
 
   #keep(bookId: string, selection: SelectionInput): string {
@@ -246,7 +252,7 @@ export class StudyService {
     // Only the picture picked last is sent, so only that one is read.
     const pictured = all.slice(0, at + 1).findLast((message) => message.selection)?.selection ?? (origin && "selection" in origin ? origin.selection : null);
     const picked = (selection: NonNullable<Message["selection"]>) => store.picked(selection.id, selection.id === pictured?.id);
-    const past = ({ role, text, selection }: Message): PastTurn => ({ role, text, picked: selection && picked(selection) });
+    const past = ({ role, text, selection, quote }: Message): PastTurn => ({ role, text, picked: selection && picked(selection), quote: quote?.quote ?? null });
     const tools = toolbox({
       book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),

@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Section, SelectionInput, Thread } from "../shared/contracts.ts";
-import { messageOf, type Api } from "./api.ts";
+import type { Section, Thread } from "../shared/contracts.ts";
+import { messageOf, type Api, type Attached } from "./api.ts";
 import { Composer, Talk, useThread, type Draft } from "./Conversation.tsx";
 import { SelectionCard } from "./SelectionCard.tsx";
 import { SideChat } from "./SideChat.tsx";
 
-/** What the next question is about: something picked in the book, or words of an answer. */
-export type Attached = { selection: SelectionInput } | { messageId: string; quote: string };
 /** `page` is the one in view on the left. */
 type Props = { api: Api; section: Section; page: number; attached: Attached | null; onAttach: (attached: Attached | null) => void; onPage: (page: number) => void };
 
@@ -31,7 +29,7 @@ function OpenChat({ api, section, page, attached, onAttach, onPage, main }: Prop
   const selection = attached && "selection" in attached ? attached.selection : null;
 
   const askMain = async (text: string) => {
-    await api.ask(main.id, text, selection, page);
+    await api.ask(main.id, text, attached, page);
     onAttach(null);
   };
   const closeSide = () => {
@@ -41,7 +39,6 @@ function OpenChat({ api, section, page, attached, onAttach, onPage, main }: Prop
     box.current?.focus();
   };
   const askSide = async (text: string) => {
-    if (!attached) return;
     const thread = await api.openSide(section.id, attached);
     onAttach(null);
     if (side) closeSide();
@@ -53,21 +50,23 @@ function OpenChat({ api, section, page, attached, onAttach, onPage, main }: Prop
     }
   };
 
-  const toSide = { name: "侧问", fallback: "解释一下选中的内容", run: askSide };
-  const toMain = { name: "问主对话", fallback: "讲解选中的内容", blocked: streaming, run: askMain };
-  const actions = !attached ? [{ name: "发送", blocked: streaming, run: askMain }] : selection ? [toSide, toMain] : [toSide];
+  // Where a question goes and what it is about are chosen apart. With nothing picked it has to be typed.
+  const actions = [
+    { name: "侧问", fallback: attached ? "解释一下选中的内容" : undefined, run: askSide },
+    { name: "问主对话", fallback: attached ? "讲解选中的内容" : undefined, blocked: streaming, run: askMain },
+  ];
 
   return (
     <div className="chat">
       {trouble && <p role="alert" className="problem banner">{trouble}</p>}
       <div className="talk-place">
         <Talk api={api} messages={messages ?? []} covered={side !== null} onPage={onPage} onQuote={(messageId, quote) => onAttach({ messageId, quote })}>
-          {messages?.length === 0 && <p className="hint">直接提问就行，AI 会自己翻书、上网查。想固定讲法或要看的页，写在右上角的“设定”里。也可以在左边选中看不懂的地方再问。</p>}
+          {messages?.length === 0 && <p className="hint">直接提问就行，AI 会自己翻书、上网查。想固定讲法或要看的页，写在右上角的“设定”里。选中教材或回答里的一段，可以针对它问。不想打断主对话，就点“侧问”。</p>}
         </Talk>
         {side && <SideChat key={side.thread.id} api={api} thread={side.thread} draft={side.draft} page={page} onClose={closeSide} onPage={onPage} />}
       </div>
-      <Composer label="你的问题" placeholder="想问什么就问什么，按 Enter 发送" streaming={streaming} onStop={() => api.stop(main.id)}
-        actions={[...actions]} box={box}>
+      <Composer label="你的问题" placeholder="想问什么就问什么，按 Enter 问主对话" streaming={streaming} onStop={() => api.stop(main.id)}
+        actions={actions} box={box}>
         {selection && <SelectionCard selection={selection} onClear={() => onAttach(null)} />}
         {attached && "quote" in attached && (
           <figure className="selection">
