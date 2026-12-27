@@ -158,3 +158,11 @@ test("a part never ends in the middle of a character", () => {
   workspace.write("a.txt", `${"x".repeat(49_999)}😀${"y".repeat(10)}`);
   expect(run("read_file", { name: "a.txt" }).text).toMatch(/x😀\n\[part 1 of 2\]$/);
 });
+
+test("a text of emoji only can also be read to its end", () => {
+  const { run, workspace } = setup();
+  const whole = `x${"😀".repeat(35_000)}结论`;
+  workspace.write("a.txt", whole);
+  const parts = [1, 2].map((part) => run("read_file", { name: "a.txt", part }).text.replace(/\n\[part \d of 2\]$/, ""));
+  expect(parts.join("") === whole).toBe(true);
+});

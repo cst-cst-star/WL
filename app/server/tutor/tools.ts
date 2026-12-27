@@ -127,10 +127,11 @@ function fileTools(workspace: Files, on: Reports, define: Define): AgentTool[] {
 }
 
 function partOf(text: string, part = 1): string {
-  const characters = Array.from(text);   // whole ones: an emoji is two in a string
-  const parts = Math.max(1, Math.ceil(characters.length / PART));
+  const parts = Math.max(1, Math.ceil(text.length / PART));
   if (part > parts) throw new Refusal(`There are only ${parts} parts.`);
-  return parts === 1 ? text : `${characters.slice((part - 1) * PART, part * PART).join("")}\n[part ${part} of ${parts}]`;
+  // An emoji takes two places in a string. One that lies across a border belongs to the part before it.
+  const border = (at: number) => /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(at - 1, at + 1)) ? at + 1 : at;
+  return parts === 1 ? text : `${text.slice(border((part - 1) * PART), border(part * PART))}\n[part ${part} of ${parts}]`;
 }
 
 const speaker = (role: "user" | "assistant") => role === "user" ? "Learner" : "AI";

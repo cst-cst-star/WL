@@ -96,9 +96,12 @@ test("a file that is too large is refused before it is read", () => {
 
 test.each(["the folder of the book", "the folder of all workspaces"])("%s must not be a link: it is refused, not shown as empty", (which) => {
   const { dir, space } = setup();
-  const link = which === "the folder of the book" ? space.folder : path.dirname(space.folder);
+  const ofBook = which === "the folder of the book";
+  const link = ofBook ? space.folder : path.dirname(space.folder);
   const outside = path.join(dir, "outside");
-  fs.mkdirSync(path.join(outside, "book-1"), { recursive: true });
+  const reached = ofBook ? outside : path.join(outside, "book-1");   // where the workspace would really lie
+  fs.mkdirSync(reached, { recursive: true });
+  fs.writeFileSync(path.join(reached, "a.txt"), "秘密");
   fs.mkdirSync(path.dirname(link), { recursive: true });
   fs.symlinkSync(outside, link, "junction");
   const looked = vi.spyOn(fs, "readdirSync");
@@ -107,5 +110,7 @@ test.each(["the folder of the book", "the folder of all workspaces"])("%s must n
     expect(looked).not.toHaveBeenCalled();
   } finally { looked.mockRestore(); }
   expect(() => space.write("a.txt", "x")).toThrow(code("workspace_is_link"));
-  expect(fs.existsSync(path.join(outside, "book-1", "a.txt"))).toBe(false);
+  expect(() => space.read("a.txt")).toThrow(code("workspace_is_link"));
+  expect(space.freeze("a.txt")).toBeNull();
+  expect(fs.readFileSync(path.join(reached, "a.txt"), "utf8")).toBe("秘密");
 });
