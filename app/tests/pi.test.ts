@@ -3,8 +3,8 @@ import http from "node:http";
 import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { piClient } from "../server/adapters/pi.ts";
-import type { ModelEvent, ModelRequest } from "../server/tutor/model.ts";
-import { answer, fakeNetwork, json } from "./fixtures/fake-openai.ts";
+import type { AgentTool, ModelEvent, ModelRequest } from "../server/tutor/model.ts";
+import { answer, fakeNetwork, json, searchedAnswer, slowAnswer, toolCalls } from "./fixtures/fake-openai.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
 const TOKEN = "secret-access-token";
@@ -16,7 +16,7 @@ const PLAN = { models: [
 ] };
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-function setup(options: { signedIn?: boolean; expires?: number; provider?: string; model?: string | null; answerTimeoutMs?: number } = {}) {
+function setup(options: { signedIn?: boolean; expires?: number; provider?: string; model?: string | null; limits?: { rounds?: number; ms?: number; silenceMs?: number } } = {}) {
   const dir = tempDir();
   const file = path.join(dir, "account.json");
   if (options.signedIn ?? true) {
@@ -26,14 +26,15 @@ function setup(options: { signedIn?: boolean; expires?: number; provider?: strin
   }
   const logged: string[] = [];
   const open = () => piClient({
-    accountFile: file, provider: options.provider ?? "openai", model: options.model ?? null, answerTimeoutMs: options.answerTimeoutMs,
+    accountFile: file, provider: options.provider ?? "openai", model: options.model ?? null, limits: options.limits,
     log: (event, fields = {}) => { logged.push(JSON.stringify({ event, ...fields })); },
   });
   return { client: open(), open, file, logged };
 }
 
+const USED = { input: 60, cached: 40, output: 7 };
 const ask = (over: Partial<ModelRequest> = {}): ModelRequest =>
-  ({ system: "讲课", turns: [{ role: "user", text: "什么是间址", images: [] }], signal: new AbortController().signal, ...over });
+  ({ system: "讲课", turns: [{ role: "user", text: "什么是间址", images: [] }], tools: [], webSearch: false, signal: new AbortController().signal, ...over });
 
 async function collect(events: AsyncIterable<ModelEvent>) {
   const got: ModelEvent[] = [];
@@ -49,16 +50,95 @@ test("an answer arrives in pieces, and the request stores nothing at the provide
     { role: "user", text: "三", images: ["data:image/png;base64,QUJD"] },
   ] })));
   expect(error).toBeNull();
-  expect(got).toEqual([{ type: "delta", text: "间接" }, { type: "delta", text: "寻址" }, { type: "done", usage: { input: 60, cached: 40, output: 7 } }]);
+  expect(got).toEqual([{ type: "delta", text: "间接" }, { type: "delta", text: "寻址" }, { type: "round", usage: USED }, { type: "done", usage: USED, rounds: 1 }]);
   const request = calls.find((call) => call.url.endsWith("/v1/responses"));
   expect(request?.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
   const body = JSON.parse(request?.body ?? "") as { input: { role: string; content: unknown }[] };
-  expect(body).toMatchObject({ model: "gpt-6.2-sol", store: false, stream: true });
+  expect(body).toMatchObject({ model: "gpt-6.2-sol", store: false, stream: true, text: { verbosity: "high" }, reasoning: { effort: "medium" } });
   expect(body.input.map((turn) => turn.role)).toEqual(["developer", "user", "assistant", "user"]);
   expect(JSON.stringify(body.input[0])).toContain("讲课");
   expect(body.input[3]?.content).toEqual([
     { type: "input_text", text: "三" }, expect.objectContaining({ type: "input_image", image_url: "data:image/png;base64,QUJD" }),
   ]);
+});
+
+type Body = { input: Record<string, unknown>[]; tools?: { type: string }[] };
+const bodies = (calls: { url: string; body: string }[]) => calls.filter((call) => call.url.endsWith("/v1/responses")).map((call) => JSON.parse(call.body) as Body);
+/** Answers the requests for an answer one after another; the last one again and again. */
+function plan(...answers: (() => Response)[]) {
+  let next = 0;
+  return fakeNetwork({ "/v1/models": () => json(PLAN), "/v1/responses": () => (answers[Math.min(next++, answers.length - 1)] as () => Response)() });
+}
+const tool = (name: string, run: AgentTool["run"]): AgentTool =>
+  ({ name, description: `the ${name} tool`, parameters: { type: "object", properties: { n: { type: "number" } }, required: ["n"] }, run });
+
+test("without a setting nothing is sent but the conversation", async () => {
+  const calls = plan(() => answer(["好"]));
+  await collect(setup().client.stream(ask({ system: "" })));
+  expect(bodies(calls)[0]?.input).toEqual([{ role: "user", content: [{ type: "input_text", text: "什么是间址" }] }]);
+});
+
+test("the web is searched only when it is switched on, and what was searched and found is passed on", async () => {
+  const calls = plan(() => searchedAnswer("ARP 协议", "见网页", ["https://example.org/arp", "javascript:alert(1)"]));
+  const { client } = setup();
+  const { got } = await collect(client.stream(ask({ webSearch: true })));
+  expect(got).toContainEqual({ type: "search", query: "ARP 协议", url: null });
+  expect(got.filter((event) => event.type === "source").map((event) => event.source.url)).toEqual(["https://example.org/arp"]);
+  await collect(client.stream(ask()));
+  expect(bodies(calls).map((body) => JSON.stringify(body).includes('"web_search"'))).toEqual([true, false]);
+});
+
+test("tools the model asks for are run one after another, and it goes on with their results", async () => {
+  const calls = plan(() => toolCalls([{ name: "read", input: { n: 1 } }, { name: "look", input: { n: 2 } }]), () => answer(["答"]));
+  const ran: unknown[] = [];
+  const tools = [tool("read", (input) => { ran.push(input); return { text: "第一页", failed: false }; }), tool("look", (input) => { ran.push(input); return { text: "没有这一页", failed: true }; })];
+  const { got, error } = await collect(setup().client.stream(ask({ tools })));
+  expect(error).toBeNull();
+  expect(ran).toEqual([{ n: 1 }, { n: 2 }]);
+  expect(got).toEqual([{ type: "round", usage: USED }, { type: "delta", text: "答" },
+    { type: "round", usage: { input: 120, cached: 80, output: 14 } }, { type: "done", usage: { input: 120, cached: 80, output: 14 }, rounds: 2 }]);
+  const [first, second] = bodies(calls);
+  expect(JSON.stringify(first)).toContain("the read tool");
+  expect(second?.input.filter((item) => item.type === "function_call").map((item) => item.name)).toEqual(["read", "look"]);
+  expect(second?.input.filter((item) => item.type === "function_call_output").map((item) => JSON.stringify(item.output))).toEqual([expect.stringContaining("第一页"), expect.stringContaining("没有这一页")]);
+  // The start of a request stays as it was, so the service can reuse what it has already read.
+  expect(second?.input.slice(0, first?.input.length)).toEqual(first?.input);
+});
+
+test("a tool that does not exist, or a call cut off half-way, is not run, and the model hears of it", async () => {
+  const ran: unknown[] = [];
+  const tools = [tool("read", (input) => { ran.push(input); return { text: "页", failed: false }; })];
+  const calls = plan(() => toolCalls([{ name: "delete_all", input: { n: 1 } }]), () => toolCalls([{ name: "read", input: { n: 1 } }], "incomplete"), () => answer(["答"]));
+  expect((await collect(setup().client.stream(ask({ tools })))).error).toBeNull();
+  expect(ran).toEqual([]);
+  expect(bodies(calls)[2]?.input.filter((item) => item.type === "function_call_output")).toHaveLength(2);
+});
+
+test("a model that never stops asking for tools is ended", async () => {
+  const calls = plan(() => toolCalls([{ name: "read", input: { n: 1 } }]));
+  const { got, error } = await collect(setup({ limits: { rounds: 3 } }).client.stream(ask({ tools: [tool("read", () => ({ text: "页", failed: false }))] })));
+  expect(error).toMatchObject({ code: "too_many_rounds", retryable: true });
+  expect(got.filter((event) => event.type === "round")).toHaveLength(3);
+  expect(bodies(calls)).toHaveLength(3);
+});
+
+test("stopping while a tool runs keeps the next one from running", async () => {
+  const stop = new AbortController();
+  const ran: string[] = [];
+  const calls = plan(() => toolCalls([{ name: "one", input: { n: 1 } }, { name: "two", input: { n: 1 } }]), () => answer(["答"]));
+  const tools = [tool("one", () => { ran.push("one"); stop.abort(); return { text: "", failed: false }; }), tool("two", () => { ran.push("two"); return { text: "", failed: false }; })];
+  expect((await collect(setup().client.stream(ask({ tools, signal: stop.signal })))).error).toMatchObject({ code: "stopped" });
+  expect(ran).toEqual(["one"]);
+  expect(bodies(calls)).toHaveLength(1);
+});
+
+test("an answer may take long as long as something arrives; the whole of it has a limit too", async () => {
+  plan(() => slowAnswer(["一", "二", "三", "四", "五", "六"], 40));
+  const slow = await collect(setup({ limits: { silenceMs: 200 } }).client.stream(ask()));
+  expect(slow.error).toBeNull();
+  const { got, error } = await collect(setup({ limits: { ms: 200 } }).client.stream(ask()));
+  expect(error).toMatchObject({ code: "model_timeout" });
+  expect(got.length).toBeGreaterThan(0);
 });
 
 test("the models the plan offers are listed without the hidden ones, and one pi does not know can be used", async () => {
@@ -114,7 +194,7 @@ test("stopping and taking too long are told apart", async () => {
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 30);
   expect((await collect(setup().client.stream(ask({ signal: stop.signal })))).error).toMatchObject({ code: "stopped" });
-  expect((await collect(setup({ answerTimeoutMs: 30 }).client.stream(ask()))).error).toMatchObject({ code: "model_timeout", retryable: true });
+  expect((await collect(setup({ limits: { silenceMs: 30 } }).client.stream(ask()))).error).toMatchObject({ code: "model_timeout", retryable: true });
 });
 
 test("an old sign-in is renewed once for two answers at the same time, and the new one is kept", async () => {

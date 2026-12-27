@@ -1,10 +1,10 @@
-import type { Block, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread, Usage } from "../../shared/contracts.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
 import { dropHalfCitation, resolveCitations, splitUnfinished } from "../tutor/citations.ts";
 import { buildContext, type ContextInput, type PastTurn } from "../tutor/context.ts";
-import type { ModelClient, ModelEvent } from "../tutor/model.ts";
+import type { ModelClient } from "../tutor/model.ts";
 import type { StudyStore } from "./store.ts";
 
 const MAX_ANSWERS = 3;
@@ -12,7 +12,6 @@ const BUDGET_CHARS = 60_000;
 const MAIN_TAIL_ROUNDS = 3;
 
 type Listener = (event: StudyEvent) => void;
-type Usage = Extract<ModelEvent, { type: "done" }>["usage"];
 type Deps = {
   store: StudyStore; library: LibraryStore; models: Pick<ModelClient, "stream">; log: Log; saveEveryMs?: number;
   blocks: (bookId: string, first: number, last: number) => Block[];
@@ -183,11 +182,12 @@ export class StudyService {
       timer ??= setTimeout(() => { timer = null; this.#save(running); }, this.#deps.saveEveryMs ?? 500);
     };
     try {
-      for await (const event of this.#deps.models.stream({ ...request, signal: running.abort.signal })) {
+      for await (const event of this.#deps.models.stream({ ...request, tools: [], webSearch: false, signal: running.abort.signal })) {
         if (event.type === "done") {
           show(raw);
           return event.usage;
         }
+        if (event.type !== "delta") continue;
         onWords();
         raw += event.text;
         show(splitUnfinished(raw)[0]);

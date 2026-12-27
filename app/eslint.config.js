@@ -14,10 +14,10 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: { allowDefaultProject: ["eslint.config.js"] } } },
     rules: {
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-      "no-restricted-imports": ["error", adapterOnly("Only server/adapters/pi.ts may import pi.")],
+      "no-restricted-imports": ["error", adapterOnly("Only server/adapters/pi.ts and pi-agent.ts may import pi.")],
     },
   },
-  { files: ["server/adapters/pi.ts"], rules: { "no-restricted-imports": "off" } },
+  { files: ["server/adapters/pi.ts", "server/adapters/pi-agent.ts"], rules: { "no-restricted-imports": "off" } },
   { files: ["web/**/*.{ts,tsx}"], plugins: { "react-hooks": reactHooks }, rules: reactHooks.configs.recommended.rules },
   { files: ["eslint.config.js"], extends: [tseslint.configs.disableTypeChecked] },
 );

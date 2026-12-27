@@ -1,5 +1,5 @@
 /** The only door to language models. Provider messages can quote tokens, so they are classified here and never passed on. */
-import { createModels, type Api, type AssistantMessage, type AuthContext, type Context, type Credential, type Model, type MutableModels, type Provider } from "@earendil-works/pi-ai";
+import { createModels, type Api, type AuthContext, type Credential, type Model, type MutableModels, type Provider } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { z } from "zod";
 import type { ModelInfo } from "../../shared/contracts.ts";
@@ -7,11 +7,13 @@ import { WlError } from "../errors.ts";
 import type { Log } from "../log.ts";
 import type { ModelClient, ModelEvent, ModelRequest } from "../tutor/model.ts";
 import { AccountFile } from "./credentials.ts";
+import { runAgent } from "./pi-agent.ts";
 
 /** Reached with the learner's ChatGPT plan, never with an API key. */
 const CHATGPT = "openai";
 const DEFAULT_MODEL = "gpt-6.2-sol";
-const ANSWER_TIMEOUT_MS = 180_000;
+/** For one question. `silenceMs` is how long the service may send nothing; a long answer that keeps arriving is fine. */
+const LIMITS = { rounds: 40, ms: 600_000, silenceMs: 180_000 };
 const LIST_TIMEOUT_MS = 20_000;
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
@@ -20,7 +22,7 @@ const SignIn = z.looseObject({ type: z.literal("oauth"), access: z.string(), ref
 const isSignIn = (value: unknown): value is Credential => SignIn.safeParse(value).success;
 
 type Options = {
-  accountFile: string; provider: string; /** Overrides the choice made on the page. */ model: string | null; log: Log; answerTimeoutMs?: number;
+  accountFile: string; provider: string; /** Overrides the choice made on the page. */ model: string | null; log: Log; limits?: Partial<typeof LIMITS>;
 };
 
 export function piClient(options: Options): ModelClient {
@@ -50,29 +52,39 @@ class PiClient implements ModelClient {
   get #onPlan(): boolean { return this.#provider.id === CHATGPT; }
 
   async *stream(request: ModelRequest): AsyncGenerator<ModelEvent> {
+    const limits = { ...LIMITS, ...this.#options.limits };
     const over = new AbortController();
-    const limit = AbortSignal.timeout(this.#options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS);
-    const signal = AbortSignal.any([request.signal, limit, over.signal]);
+    const silent = new AbortController();
+    const limit = AbortSignal.timeout(limits.ms);
+    const signal = AbortSignal.any([request.signal, limit, silent.signal, over.signal]);
+    let timer: NodeJS.Timeout | undefined;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => silent.abort(), limits.silenceMs);
+    };
     let begun = false;
-    try {
+    const events = new Arriving<ModelEvent>();
+    const work = async () => {
+      wait();
       await this.#key(signal);
       const model = await this.#model(signal);
-      for await (const event of this.#pi.streamSimple(model, toContext(request, model), { signal, maxRetries: 0 })) {
-        if (event.type === "start") begun = true;
-        else if (event.type === "text_delta") yield { type: "delta", text: event.delta };
-        else if (event.type === "error") throw new Error(event.error.errorMessage);
-        else if (event.type === "done") {
-          if (event.reason === "length") throw new WlError("model", "answer_too_long", "回答太长，被截断了。可以让它分几次讲。");
-          const { input, cacheRead, output } = event.message.usage;
-          yield { type: "done", usage: { input, cached: cacheRead, output } };
-          return;
-        }
-      }
-      throw new Error("the stream has no end");
+      await runAgent({
+        request, model, signal, rounds: limits.rounds, onPlan: this.#onPlan, emit: (event) => events.push(event),
+        stream: (...ask) => { wait(); return this.#pi.streamSimple(...ask); },
+        waiting: (arrived) => {
+          if (arrived) { begun = true; wait(); } else clearTimeout(timer);
+        },
+      });
+    };
+    const ended = work().then(() => events.end(null), (error: unknown) => events.end({ error }));
+    try {
+      yield* events;
     } catch (error) {
-      throw explain(error, { stopped: request.signal.aborted, late: limit.aborted, begun });
+      throw explain(error, { stopped: request.signal.aborted, late: limit.aborted || silent.signal.aborted, begun });
     } finally {
       over.abort();   // the reader may leave early; the provider must not go on writing
+      await ended;
+      clearTimeout(timer);
     }
   }
 
@@ -164,26 +176,24 @@ class PiClient implements ModelClient {
   }
 }
 
-function toContext({ system, turns }: ModelRequest, model: Model<Api>): Context {
-  return {
-    systemPrompt: system,
-    messages: turns.map((turn) => turn.role === "user"
-      ? { role: "user", timestamp: 0, content: [{ type: "text", text: turn.text }, ...turn.images.map(toImage)] }
-      : earlierAnswer(turn.text, model)),
-  };
-}
+/** Hands events from a callback to a reader, in order. */
+class Arriving<T> {
+  readonly #events: T[] = [];
+  #end: { error: unknown } | "done" | null = null;
+  #wake = () => {};
 
-function toImage(url: string) {
-  const [, mimeType, data] = /^data:(image\/\w+);base64,(.+)$/s.exec(url) ?? [];
-  if (!mimeType || !data) throw new WlError("logic", "bad_image", "图片的格式不对。");
-  return { type: "image" as const, mimeType, data };
-}
+  push(event: T): void { this.#events.push(event); this.#wake(); }
+  end(failure: { error: unknown } | null): void { this.#end = failure ?? "done"; this.#wake(); }
 
-/** pi wants the bookkeeping of an answer too; WL keeps only the text, so the rest is empty. */
-const earlierAnswer = (text: string, model: Model<Api>): AssistantMessage => ({
-  role: "assistant", content: [{ type: "text", text }], api: model.api, provider: model.provider, model: model.id, stopReason: "stop", timestamp: 0,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-});
+  async *[Symbol.asyncIterator](): AsyncGenerator<T> {
+    for (;;) {
+      while (this.#events.length) yield this.#events.shift() as T;
+      if (this.#end === "done") return;
+      if (this.#end) throw this.#end.error;
+      await new Promise<void>((resolve) => { this.#wake = resolve; });
+    }
+  }
+}
 
 /** Turns any failure into one the learner can act on. The original is dropped, not attached: it can hold a token. */
 function explain(error: unknown, { stopped, late, begun }: { stopped: boolean; late: boolean; begun: boolean }): WlError {

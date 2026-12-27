@@ -16,6 +16,7 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "1.11.0",
     "@earendil-works/pi-ai": "1.11.0",
     "@hono/node-server": "2.2.0",
     "@streamdown/math": "1.1.0",

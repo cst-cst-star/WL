@@ -24,7 +24,7 @@ export type ContextInput = {
  * Builds the whole request for one answer; the provider remembers nothing. The same input gives the same request, so the
  * provider can reuse its cache. Over budget, parts are dropped in the order of spec §4.2; the selection and the question never are.
  */
-export function buildContext(input: ContextInput): { request: Omit<ModelRequest, "signal">; refs: Map<string, Block> } {
+export function buildContext(input: ContextInput): { request: Pick<ModelRequest, "system" | "turns">; refs: Map<string, Block> } {
   const { kind, question, origin } = input;
   const system = systemPrompt(kind);
   const blocks = input.blocks.filter((block) => block.type !== "margin" && block.text.trim())

@@ -19,7 +19,7 @@ export class Answering {
   constructor(request: ModelRequest) { this.request = request; }
 
   say(text: string) { this.#push({ type: "delta", text }); }
-  done() { this.#push({ type: "done", usage: { input: 10, cached: 4, output: 2 } }); }
+  done() { this.#push({ type: "done", usage: { input: 10, cached: 4, output: 2 }, rounds: 1 }); }
   fail(error: WlError) { this.#push(error); }
   #push(event: ModelEvent | WlError) { this.#events.push(event); this.#wake(); }
 
