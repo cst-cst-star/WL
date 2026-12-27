@@ -106,6 +106,32 @@ test("files an answer points to open as they were then; others stay words", () =
   expect(container.querySelector("img, iframe")).toBeNull();
 });
 
+test("an SVG the AI wrote is shown where the answer puts it", () => {
+  const svg = { name: "tcp.svg", version: "c".repeat(64) };
+  const files = [svg, { name: "arp.html", version: "b".repeat(64) }];
+  const { container } = render(<Markdown text={"![三次握手](tcp.svg)\n\n[打开](tcp.svg) ![过程](arp.html) ![没有](none.svg)"} files={files} />);
+  const pictures = [...container.querySelectorAll("img")];
+  expect(pictures.map((picture) => [picture.alt, new URL(picture.src).pathname])).toEqual([["三次握手", `/api/files/${svg.version}/tcp.svg/content`]]);
+  expect([...container.querySelectorAll("a")].map((link) => [link.textContent, new URL(link.href).pathname])).toEqual([
+    ["打开", `/api/files/${svg.version}/tcp.svg`], ["过程", `/api/files/${"b".repeat(64)}/arp.html`]]);
+  expect(container.textContent).toContain("没有");
+});
+
+test.each(["https://evil.example/p.svg", "http://127.0.0.1:4870/api/books", `${location.origin}/api/books`, `/api/files/${"c".repeat(64)}/a.svg/content`])("%s is not fetched as a picture", (address) => {
+  const { container } = render(<Markdown text={`![图](${address})`} files={[{ name: "tcp.svg", version: "c".repeat(64) }]} />);
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.textContent).toContain("图");
+});
+
+test("an SVG that cannot be shown leads to its file", () => {
+  render(<Markdown text="前文 ![三次握手](tcp.svg)" files={[{ name: "tcp.svg", version: "c".repeat(64) }]} />);
+  fireEvent.error(screen.getByRole("img", { name: "三次握手" }));
+  expect(screen.getByText(/这张图显示不出来/)).toBeTruthy();
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: "三次握手" });
+  expect([new URL(link.href).pathname, link.target, link.rel]).toEqual([`/api/files/${"c".repeat(64)}/tcp.svg`, "_blank", "noopener noreferrer"]);
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
 test("Enter sends, Shift+Enter does not, and neither does Enter that confirms a Chinese word", async () => {
   const { api } = setup();
   const input = await box();
@@ -296,4 +322,29 @@ test("what is typed while a question is on its way is not lost", async () => {
   arrived();
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "问主对话" }).disabled).toBe(false));
   expect(input.value).toBe("第二问");
+});
+
+test("a picture that arrives late keeps the end in view, but only for someone who is there", async () => {
+  setup({ talk: { main: [message("main", 0, "讲"), message("main", 1, "看图")] } });
+  await screen.findByText("看图");
+  const list = document.querySelector<HTMLElement>(".talk") as HTMLElement;
+  let height = 1000;
+  Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 400 } });
+  const picture = list.querySelector(".answer")?.appendChild(document.createElement("img")) as HTMLImageElement;
+  list.scrollTop = 600;
+  fireEvent.scroll(list);
+  height = 1500;
+  fireEvent.scroll(list);   // the browser tells of the last scrolling only after the picture has made the text longer
+  fireEvent.load(picture);
+  expect(list.scrollTop).toBe(1500);
+  list.scrollTop = 850;   // moved up from there before the browser has told of the scrolling to the end
+  fireEvent.scroll(list);
+  height = 1700;
+  fireEvent.load(picture);
+  expect(list.scrollTop).toBe(850);
+  list.scrollTop = 300;
+  fireEvent.scroll(list);
+  height = 1900;
+  fireEvent.load(picture);
+  expect(list.scrollTop).toBe(300);
 });

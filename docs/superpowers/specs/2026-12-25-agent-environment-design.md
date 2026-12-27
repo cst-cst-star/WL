@@ -178,7 +178,18 @@ AI 自己决定用不用工具、用哪个、用几次。
 
 工具不是回答变短的原因；最有用的是所有者自己的要求。每种只试了一次，数字只说明大致差别。
 
-**还没有验证：** 长对话里的速度和额度；图解的质量；所有者用一段时间后是否仍觉得自由。
+2026-12-27，B2 图解，真的 WL 加假的模型，无头 Chromium：
+
+| 试验 | 结果 |
+|---|---|
+| 流程图、时序图、状态图、AI 写的 SVG | 都显示在回答里，中文正常；回答写完后仍停在末尾 |
+| 宽 3186 像素的流程图 | 缩到对话的宽度；点一下按原始大小横向滚动，再点缩回 |
+| 语法写错的图、漏了 `xmlns` 的 SVG | 分别显示原文、打开文件的链接，其余内容不受影响 |
+| 图里夹带 `themeCSS`、`onerror`、`javascript:` 链接，SVG 里有脚本和外部图片 | 没有对外请求，没有脚本执行 |
+
+里程碑 B2 在所有者的 Windows 电脑上试用通过（2026-12-27）：图解和 SVG 直接显示在回答里，内容和滚动没有问题。
+
+**还没有验证：** 长对话里的速度和额度；所有者用一段时间后是否仍觉得自由。
 
 ## 11. 分阶段
 
@@ -276,3 +287,27 @@ AI 自己决定用不用工具、用哪个、用几次。
 ### R-52 · 主对话的问题也能引用回答里的一段，引用和问题存在一起
 - **Why:** 所有者要求选中与否都能问两边。选中教材原来就能问主对话，选中回答则没有地方保存，所以给消息表加两列（数据库版本 7，旧数据不变）。发给模型时沿用侧问的 `<quoted_answer>` 包装，不加别的文字。按钮名字固定，Enter 总是问主对话；以前选中回答时 Enter 会开侧问。
 - **Cost if wrong:** 低，两列可以留空不用。
+
+### R-53 · 图解和 SVG 一律以 `<img>` 显示，由 Mermaid 13.0.0 画
+- **Why:** 所有者批准的 B2 计划。浏览器不执行图片里的脚本，也不加载图片引用的外部内容，不必靠清洗 SVG 保证安全。13.0.0 比 12.4.1 小（39 MB 对 208 MB），并忽略图里夹带的 `themeCSS`。代价是图里的字不能选中，而且这个版本 2026-12-16 才发布。
+- **Cost if wrong:** 低，换版本或换画法只动 `app/web/diagram.ts`。
+
+### R-54 · 与 B2 计划不同的两处：不设 `secure` 和 `htmlLabels`；`Markdown` 多一个 `arriving` 参数
+- **Why:** 计划里的这两项设置来自 Mermaid 12。13.0.0 去掉了 `htmlLabels` 和 `themeCSS`，安全等级等设置固定不能由图的文字修改，类型检查也不接受 `htmlLabels`。Streamdown 只有知道回答还在写时才判断代码块是否写完，所以要把状态传进去。
+- **Cost if wrong:** 低，各是一两行。
+
+### R-55 · `write_file` 的说明里加一句 Mermaid 用法
+- **Why:** 所有者批准的 B2 计划。AI 不知道 WL 会画图就很少会用；设计只允许设定和工具说明两处文字，而设定是所有者的。
+- **Cost if wrong:** 低，删一句。
+
+### R-56 · 对话只在所有者往上翻时停止跟随末尾
+- **Why:** 真浏览器检查发现，图片撑高内容后，浏览器才报告上一次滚动；原来只看离末尾多远，会把它误当成往上翻，从此不再跟随。现在离末尾超过 80 像素、而且位置比上次更靠上，才停止跟随；回到末尾附近就恢复。计划只写了图片加载后滚到末尾。
+- **Cost if wrong:** 低，只影响滚动。
+
+### D-003 · implement · T0 · codex · escalate
+- **Question:** May WL rely on Mermaid 13's own fixed protection instead of the 'htmlLabels: false' and extended 'secure' list the approved B2 plan names?
+- **Options:** A — Keep the implementation: securityLevel strict, no htmlLabels and no secure list; the result is only ever shown as an <img>; B — Follow the plan's text by passing both settings anyway, with a type assertion
+- **Recommendation:** A · **Claude tier:** T0
+- **Request:** {"stage":"implement","kind":"design","question":"May WL rely on Mermaid 13's own fixed protection instead of the 'htmlLabels: false' and extended 'secure' list the approved B2 plan names?","options":[{"id":"A","summary":"Keep the implementation: securityLevel strict, no htmlLabels and no secure list; the result is only ever shown as an <img>","pros":["Uses only settings that the types of Mermaid 13.0.0 know","In a real browser a diagram with securityLevel loose, themeCSS with an outside address, onerror and a javascript: link made no outside request and ran no script","The <img> and WL's content policy still hold if Mermaid's protection fails"],"cons":["Differs from the text of the approved plan","A later Mermaid version could bring such settings back, so the browser check has to be repeated on an upgrade"]},{"id":"B","summary":"Follow the plan's text by passing both settings anyway, with a type assertion","pros":["Matches the plan literally","Would apply again if a later version honours them"],"cons":["Settings outside the typed options suggest a protection that is not known to exist","Needs a cast around the type check"]}],"recommendation":"A","claude_tier":"T0","touched_paths":["app/web/diagram.ts"],"context":"Review finding F-1 on R-54. The plan's settings were taken from Mermaid 12."}
+- **Reasons:** claude tier T0
+- **Owner ruling (2026-12-27):** A。所有者回复“A”。以后升级 Mermaid 时重做一次浏览器里的恶意内容检查。

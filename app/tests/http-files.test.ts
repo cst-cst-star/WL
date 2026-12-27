@@ -43,6 +43,16 @@ test.each(["图/a.html", "a.HTM", "a.svg", "\"><script>1<script>.html"])("%s ope
   expect((await get(`${url}/content`)).status).toBe(403);   // a browser that does not say where it opens it
 });
 
+test("an SVG can be fetched as a picture, a page cannot", async () => {
+  const { get, address } = setup();
+  const picture = await get(`${address("图/a.SVG", "<svg/>")}/content`, { "sec-fetch-dest": "image" });
+  expect(picture.status).toBe(200);
+  expect(await picture.text()).toBe("<svg/>");
+  expect(picture.headers.get("content-type")).toBe("image/svg+xml");
+  expect(picture.headers.get("content-security-policy")).toBe(ISOLATED);
+  expect((await get(`${address("a.html", "<p>1</p>")}/content`, { "sec-fetch-dest": "image" })).status).toBe(403);
+});
+
 test.each([["a.PNG", "image/png"], ["a.jpg", "image/jpeg"], ["a.gif", "image/gif"], ["a.webp", "image/webp"],
   ["a.md", "text/plain; charset=utf-8"], ["a.js", "text/plain; charset=utf-8"], ["html", "text/plain; charset=utf-8"]])("%s is served as %s", async (name, type) => {
   const { get, address } = setup();

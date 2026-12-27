@@ -151,6 +151,11 @@ blockquote { margin: 0; }
 .prose [data-streamdown="code-block"] { background: var(--paper); border: 1px solid var(--desk-edge); border-radius: 5px; padding: 0.5rem 0.8rem; }
 .prose [data-streamdown="code-block-header"] { color: var(--faded); font-size: 0.75rem; }
 .prose [data-streamdown="code-block-body"] { overflow: auto; }
+.prose .diagram-text { overflow: auto; background: var(--paper); border: 1px solid var(--desk-edge); border-radius: 5px; padding: 0.5rem 0.8rem; }
+.prose .figure { display: block; width: 100%; overflow: auto; padding: 0.6rem; background: var(--paper); border: 1px solid var(--desk-edge); border-radius: 5px; cursor: zoom-in; }
+.prose .figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.prose .figure[aria-pressed="true"] { cursor: zoom-out; }
+.prose .figure[aria-pressed="true"] img { max-width: none; margin: 0; }
 .prose code > span { display: block; white-space: pre; min-height: 1lh; }
 .prose [data-streamdown="table-wrapper"] > div { overflow: auto; }
 .prose table { border-collapse: collapse; font-size: 0.875rem; }
