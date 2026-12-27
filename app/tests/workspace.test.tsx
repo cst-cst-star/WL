@@ -140,3 +140,19 @@ test("a setting that is not saved yet stays when the panel is closed for a momen
   fireEvent.click(button);
   expect(screen.getByDisplayValue("写到一半")).toBeTruthy();
 });
+
+test("a setting nobody has edited is read again each time the panel opens", async () => {
+  const setting = vi.fn().mockResolvedValueOnce({ text: "旧", webSearch: true, folder: "/w" }).mockResolvedValue({ text: "新", webSearch: false, folder: "/w" });
+  setup({}, { setting, saveSetting: () => Promise.resolve(undefined), auth: () => Promise.reject(new ApiFailure("offline", "", true)) });
+  const button = await screen.findByRole("button", { name: "设定" });
+  fireEvent.click(button);
+  await screen.findByDisplayValue("旧");
+  fireEvent.click(button);
+  fireEvent.click(button);
+  fireEvent.change(await screen.findByDisplayValue("新"), { target: { value: "改过" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存设定" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "保存设定" })).toBeNull());
+  fireEvent.click(button);
+  await screen.findByDisplayValue("新");
+  expect(setting).toHaveBeenCalledTimes(3);
+});

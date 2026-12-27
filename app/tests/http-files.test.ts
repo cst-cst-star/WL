@@ -40,6 +40,7 @@ test.each(["图/a.html", "a.HTM", "a.svg", "\"><script>1<script>.html"])("%s ope
   expect(text).not.toContain("<script>");
   // A tab of its own could go anywhere, so the bare content does not open in one.
   expect((await get(`${url}/content`, { "sec-fetch-dest": "document" })).status).toBe(403);
+  expect((await get(`${url}/content`)).status).toBe(403);   // a browser that does not say where it opens it
 });
 
 test.each([["a.PNG", "image/png"], ["a.jpg", "image/jpeg"], ["a.gif", "image/gif"], ["a.webp", "image/webp"],

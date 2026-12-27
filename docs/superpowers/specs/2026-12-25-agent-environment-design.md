@@ -234,6 +234,7 @@ AI 自己决定用不用工具、用哪个、用几次。
 ### R-47 · 能运行脚本的文件套一层外壳页打开
 - **Why:** 第 7 节要求 demo 不能跳转。浏览器没有办法让一个标签页禁止自己跳转，demo 可以把内容拼进外部网址带出去。外壳页里放一个受限的框架，由外壳的 `frame-src 'self'` 管住框架能去的地方；内容本身的地址拒绝直接在标签页里打开。只涉及 HTML 和 SVG，图片和文字照旧。
 - **已知缺口：** 在 Chromium 里实测，改网址、自动刷新、链接、表单、新窗口、内嵌框架都出不去；只有 WebRTC 还能向外发 UDP 包，管它的 CSP 指令 `webrtc 'block'` 浏览器还不支持。要利用它，得有人先骗 AI 写出专门的网页，再由所有者打开；能带出去的只有 AI 写进网页里的内容。
+- **Owner ruling (2026-12-27):** 接受 WebRTC 这个缺口，等浏览器支持后再关；另一个选择是禁止 demo 运行脚本，会让按钮和分步演示失效。
 - **Cost if wrong:** 低，只影响文件怎么显示。
 
 ### D-001 · implement · T0 · codex · escalate
@@ -254,3 +255,7 @@ AI 自己决定用不用工具、用哪个、用几次。
 - **Request:** {"stage":"implement","kind":"design","question":"May the Goal and Stack paragraphs of CLAUDE.md be updated to describe the free conversation?","options":[{"id":"A","summary":"Keep the update: the AI works freely with tools and gets only the instructions the learner wrote; the agent loop comes from pi","pros":["Later sessions read the direction the owner approved","The approved plan 2026-12-27-free-conversation.md, Task 8, names this edit"],"cons":["CLAUDE.md is a governing document"]},{"id":"B","summary":"Restore the old text, in which the AI explains the section in the book's order","pros":["No change of a governing document on this branch"],"cons":["Contradicts the approved design"]}],"recommendation":"A","claude_tier":"T0","touched_paths":["CLAUDE.md"],"context":"Review finding F-26. No rule of CLAUDE.md changes, only the description of the goal and of the stack."}
 - **Reasons:** claude tier T0
 - **Owner ruling (2026-12-27):** A。所有者回复“更新”。
+
+### R-48 · 没保存的设定在收起面板后保留
+- **Why:** 收起面板常常只是为了看一眼教材或对话，写到一半的文字不该丢。没有改动时每次打开都重新读取，避免用旧内容盖掉另一个标签页里保存的设定。
+- **Cost if wrong:** 低。不想要的草稿要自己改回来，或刷新页面。

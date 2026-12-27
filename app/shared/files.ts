@@ -9,9 +9,21 @@ export function fileNameOf(address: string): string | null {
   }
 }
 
-/** Like Markdown, an address without <> may hold brackets as long as they come in pairs. */
-const ADDRESS = /\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))/g;
+/** The address that starts at `at`. Like in Markdown, without <> it may hold brackets as long as they come in pairs. */
+function addressAt(markdown: string, at: number): string {
+  const bracketed = /^<([^>\n]+)>/.exec(markdown.slice(at, at + MAX_ADDRESS))?.[1];
+  if (bracketed !== undefined) return bracketed;
+  let open = 0;
+  for (let end = at; end < Math.min(markdown.length, at + MAX_ADDRESS); end += 1) {
+    const char = markdown.charAt(end);
+    if (char === "(") open += 1;
+    else if (char === ")" && open > 0) open -= 1;
+    else if (char === ")" || /\s/.test(char)) return open ? "" : markdown.slice(at, end);
+  }
+  return "";
+}
+const MAX_ADDRESS = 2000;
 
 /** The names of all files that links and pictures of a Markdown text point to. */
 export const filesIn = (markdown: string): string[] =>
-  [...new Set([...markdown.matchAll(ADDRESS)].flatMap(([, bracketed, plain]) => fileNameOf(bracketed ?? plain ?? "") ?? []))];
+  [...new Set([...markdown.matchAll(/\]\(\s*/g)].flatMap((start) => fileNameOf(addressAt(markdown, start.index + start[0].length)) ?? []))];
