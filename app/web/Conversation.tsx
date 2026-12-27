@@ -46,6 +46,11 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
     const box = list.current;
     if (box) following.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END_PX;
   };
+  // A picture gets its height only once it is there, long after the text around it.
+  const onPicture = () => {
+    const box = list.current;
+    if (box && following.current) box.scrollTop = box.scrollHeight;
+  };
   const retry = (id: string) => {
     setProblem(null);
     api.retryAnswer(id).catch((error: unknown) => setProblem(messageOf(error)));
@@ -56,7 +61,7 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
   };
 
   return (
-    <div className="talk" ref={list} onScroll={onScroll} onMouseUp={quote}>
+    <div className="talk" ref={list} onScroll={onScroll} onLoadCapture={onPicture} onMouseUp={quote}>
       {messages.map((message, i) => message.role === "user"
         ? <Asked key={message.id} api={api} message={message} />
         : <Answer key={message.id} message={message} onPage={onPage}>
@@ -98,7 +103,7 @@ function Answer({ message, onPage, children }: { message: Message; onPage: (page
   return (
     <article className="answer" aria-busy={message.status === "streaming"}>
       <Steps steps={message.steps} files={message.files} onPage={onPage} />
-      <div data-answer={message.id}>{message.text && <Markdown text={message.text} files={message.files} />}</div>
+      <div data-answer={message.id}>{message.text && <Markdown text={message.text} files={message.files} arriving={message.status === "streaming"} />}</div>
       {message.status === "streaming" && !message.text && <p className="hint">正在想</p>}
       {pages.length > 0 && (
         <p className="sources">出处 {pages.map((page) => <button key={page} type="button" className="quiet" onClick={() => onPage(page)}>第 {page} 页</button>)}</p>

@@ -297,3 +297,22 @@ test("what is typed while a question is on its way is not lost", async () => {
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "问主对话" }).disabled).toBe(false));
   expect(input.value).toBe("第二问");
 });
+
+test("a picture that arrives late keeps the end in view, but only for someone who is there", async () => {
+  setup({ talk: { main: [message("main", 0, "讲"), message("main", 1, "看图")] } });
+  await screen.findByText("看图");
+  const list = document.querySelector<HTMLElement>(".talk") as HTMLElement;
+  let height = 1000;
+  Object.defineProperties(list, { scrollHeight: { get: () => height }, clientHeight: { value: 400 } });
+  const picture = list.querySelector(".answer")?.appendChild(document.createElement("img")) as HTMLImageElement;
+  list.scrollTop = 600;
+  fireEvent.scroll(list);
+  height = 1500;
+  fireEvent.load(picture);
+  expect(list.scrollTop).toBe(1500);
+  list.scrollTop = 300;
+  fireEvent.scroll(list);
+  height = 1900;
+  fireEvent.load(picture);
+  expect(list.scrollTop).toBe(300);
+});
