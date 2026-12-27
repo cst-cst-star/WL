@@ -69,9 +69,10 @@ class Folder implements Workspace {
   }
 
   read(name: string): string {
-    const content = contentOf(this.#locate(name).file);
+    const { file } = this.#locate(name);
+    if (sizeOf(file) > MAX_BYTES) throw tooLarge();
+    const content = contentOf(file);
     if (!content) throw new WlError("data", "workspace_file_missing", `工作区里没有这个文件：${name}`);
-    if (content.length > MAX_BYTES) throw tooLarge();
     try {
       return new TextDecoder("utf-8", { fatal: true }).decode(content);
     } catch (cause) {
@@ -86,15 +87,22 @@ class Folder implements Workspace {
     if (fs.existsSync(at.file) && !fs.statSync(at.file).isFile()) throw refused(name);
     return saving(() => {
       fs.mkdirSync(path.dirname(at.file), { recursive: true });
-      fs.writeFileSync(at.file, bytes);
+      // Replaced, not changed in place: the old file may be shared with another folder (a hard link).
+      const partial = path.join(path.dirname(at.file), `.${randomUUID()}.partial`);
+      try {
+        fs.writeFileSync(partial, bytes);
+        fs.renameSync(partial, at.file);
+      } finally {
+        fs.rmSync(partial, { force: true });
+      }
       return { name: at.name, version: this.#keep(bytes) };
     }, "再试一次");
   }
 
   freeze(name: string): FileRef | null {
     const at = this.#exists(name);
-    const content = at && contentOf(at.file);
-    return content && content.length <= MAX_BYTES ? { name: at.name, version: saving(() => this.#keep(content), "再试一次") } : null;
+    const content = at && sizeOf(at.file) <= MAX_BYTES ? contentOf(at.file) : null;
+    return at && content ? { name: at.name, version: saving(() => this.#keep(content), "再试一次") } : null;
   }
 
   #exists(name: string): { name: string; file: string } | null {
@@ -111,6 +119,7 @@ class Folder implements Workspace {
   #locate(name: string): { name: string; file: string } {
     const parts = name.replace(/^\.[/\\]/, "").split(/[/\\]/);
     if (name.length > MAX_NAME || parts.some((part) => !part || part === ".." || UNSAFE.test(part))) throw refused(name);
+    if (fs.lstatSync(this.folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw refused(name);
     let file = this.folder;
     for (const [i, part] of parts.entries()) {
       file = path.join(file, part);
@@ -121,6 +130,9 @@ class Folder implements Workspace {
     return { name: parts.join("/"), file };
   }
 }
+
+/** Asked before reading, so that a huge file is never loaded. */
+const sizeOf = (file: string): number => fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
 
 function contentOf(file: string): Buffer | null {
   try {

@@ -74,3 +74,35 @@ test("what cannot be read or written says why", () => {
   expect(() => space.read("p.png")).toThrow(code("file_not_text"));
   expect(space.freeze("p.png")).toMatchObject({ name: "p.png" });
 });
+
+test("a workspace that is itself a link is not used", () => {
+  const { dir, space } = setup();
+  const outside = path.join(dir, "outside");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "a.txt"), "秘密");
+  fs.mkdirSync(path.dirname(space.folder), { recursive: true });
+  fs.symlinkSync(outside, space.folder, "junction");
+  expect(() => space.write("a.txt", "x")).toThrow(code("outside_workspace"));
+  expect(() => space.read("a.txt")).toThrow(code("outside_workspace"));
+  expect(space.list()).toEqual([]);
+  expect(fs.readFileSync(path.join(outside, "a.txt"), "utf8")).toBe("秘密");
+});
+
+test("writing replaces a file instead of changing one that is shared with another folder", () => {
+  const { dir, space } = setup();
+  const outside = writeFile(dir, "mine.txt", "我的");
+  fs.mkdirSync(space.folder, { recursive: true });
+  fs.linkSync(outside, path.join(space.folder, "a.txt"));
+  space.write("a.txt", "新");
+  expect(space.read("a.txt")).toBe("新");
+  expect(fs.readFileSync(outside, "utf8")).toBe("我的");
+  expect(space.list().map(({ name }) => name)).toEqual(["a.txt"]);
+});
+
+test("a file that is too large is refused before it is read", () => {
+  const { space } = setup();
+  space.write("a.txt", "x");
+  fs.truncateSync(path.join(space.folder, "a.txt"), 3 * 1024 ** 3);   // sparse: takes no room, and is more than Node reads at once
+  expect(() => space.read("a.txt")).toThrow(code("file_too_large"));
+  expect(space.freeze("a.txt")).toBeNull();
+});
