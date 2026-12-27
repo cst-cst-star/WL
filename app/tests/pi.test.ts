@@ -82,10 +82,11 @@ test("the web is searched only when it is switched on, and what was searched and
   const calls = plan(() => searchedAnswer("ARP 协议", "见网页", ["https://example.org/arp", "javascript:alert(1)"]));
   const { client } = setup();
   const { got } = await collect(client.stream(ask({ webSearch: true })));
-  expect(got).toContainEqual({ type: "search", query: "ARP 协议", url: null });
+  expect(got).toContainEqual({ type: "search", query: "ARP 协议", url: null, failed: false });
   expect(got.filter((event) => event.type === "source").map((event) => event.source.url)).toEqual(["https://example.org/arp"]);
   await collect(client.stream(ask()));
   expect(bodies(calls).map((body) => JSON.stringify(body).includes('"web_search"'))).toEqual([true, false]);
+  expect([...(calls.filter((call) => call.body).at(-1)?.headers ?? [])]).toEqual("show");
 });
 
 test("tools the model asks for are run one after another, and it goes on with their results", async () => {
@@ -241,7 +242,9 @@ test("another service works with the key from the environment, and only after a 
   expect((await collect(client.stream(ask()))).error).toMatchObject({ code: "model_not_chosen" });
   expect(calls).toEqual([]);
   await client.selectModel((await client.models())[0]?.id ?? "");
-  expect((await collect(client.stream(ask()))).error).toMatchObject({ code: "offline" });
+  expect((await collect(client.stream(ask({ webSearch: true })))).error).toMatchObject({ code: "offline" });
+  expect(calls.length).toBeGreaterThan(0);
+  for (const { body } of calls) expect(body).not.toMatch(/web_search|verbosity|reasoning/);   // only ChatGPT is known to take these
   expect(new Set(calls.map((call) => new URL(call.url).host))).toEqual(new Set(["api.deepseek.com"]));
   await expect(client.login(() => {}, new AbortController().signal)).rejects.toMatchObject({ code: "login_not_needed" });
 });
@@ -282,4 +285,10 @@ test("a declined sign-in and a cancelled one are reported, and the next one can 
   }, new AbortController().signal)).rejects.toMatchObject({ code: "login_declined" });
   const stop = new AbortController();
   await expect(client.login(() => { setTimeout(() => stop.abort(), 10); }, stop.signal)).rejects.toMatchObject({ code: "stopped" });
+});
+
+test("a search that failed says so", async () => {
+  plan(() => searchedAnswer("ARP", "没查到", [], "failed"));
+  const { got } = await collect(setup().client.stream(ask({ webSearch: true })));
+  expect(got).toContainEqual({ type: "search", query: "ARP", url: null, failed: true });
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { splitUnfinished, stripMarkers } from "../server/tutor/markers.ts";
+import { dropCutOff, splitUnfinished, stripMarkers } from "../server/tutor/markers.ts";
 
 test.each([
   ["见表\uE200cite\uE202turn0search1\uE201。", "见表。"],
@@ -28,3 +28,6 @@ test("ordinary words are not held back for long", () => {
   expect(splitUnfinished("接口的 cost 是")).toEqual(["接口的 cost 是", ""]);
   expect(splitUnfinished("excited cit")).toEqual(["excited", " cit"]);
 });
+
+test.each([["见表 citeturn0sea", "见表"], ["见表\uE200cite\uE202turn0search1\uE202tu", "见表"], ["见表 citeturn0search1turn2ne", "见表"], ["excited cite", "excited cite"], ["见表\n", "见表\n"]])(
+  "an answer that broke off as %j ends as %j", (raw, shown) => expect(stripMarkers(dropCutOff(raw))).toBe(shown));

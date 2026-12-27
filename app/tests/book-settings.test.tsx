@@ -53,3 +53,11 @@ test("with another service it says that there is no web search", async () => {
   setup({}, "deepseek");
   await screen.findByText(/只有用 ChatGPT 登录时才能联网/);
 });
+
+test("nothing can be changed while it is being saved, so nothing gets lost", async () => {
+  setup({ saveSetting: () => new Promise(() => {}) });
+  const input = await box();
+  await userEvent.click(screen.getByRole("button", { name: "保存设定" }));
+  expect(input.disabled).toBe(true);
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /联网/ }).disabled).toBe(true);
+});

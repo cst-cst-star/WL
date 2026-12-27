@@ -38,10 +38,10 @@ export function BookSettings({ api, bookId, onEdit, onSaved }: { api: Api; bookI
   return (
     <form className="book-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label>给 AI 的设定，只用于这本书的主对话
-        <textarea rows={4} maxLength={20_000} value={setting.text} placeholder="例如：这次看第 159–160 页。先讲结论，再举例子。" onChange={(event) => edit({ text: event.target.value })} />
+        <textarea disabled={busy} rows={4} maxLength={20_000} value={setting.text} placeholder="例如：这次看第 159–160 页。先讲结论，再举例子。" onChange={(event) => edit({ text: event.target.value })} />
       </label>
       <p className="hint">原样发给 AI，WL 不添加别的要求。可以清空。下一次提问生效。</p>
-      <label className="switch"><input type="checkbox" checked={setting.webSearch} onChange={(event) => edit({ webSearch: event.target.checked })} />允许 AI 联网搜索</label>
+      <label className="switch"><input type="checkbox" disabled={busy} checked={setting.webSearch} onChange={(event) => edit({ webSearch: event.target.checked })} />允许 AI 联网搜索</label>
       <p className="hint">{noWeb ? "只有用 ChatGPT 登录时才能联网。" : "搜索词由 AI 决定，可能包含教材或问题里的内容。"}</p>
       <p className="hint">AI 写的文件放在 <code>{setting.folder}</code></p>
       {problem && <p role="alert" className="problem">{problem}</p>}

@@ -70,8 +70,8 @@ export function toolCalls(calls: { name: string; input: unknown }[], end: "compl
 }
 
 /** An answer written after a web search. */
-export function searchedAnswer(query: string, text: string, urls: string[]): Response {
-  const search = { type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query } };
+export function searchedAnswer(query: string, text: string, urls: string[], status = "completed"): Response {
+  const search = { type: "web_search_call", id: "ws_1", status, action: { type: "search", query } };
   const annotations = urls.map((url) => ({ type: "url_citation", url, title: "ARP", start_index: 0, end_index: 1 }));
   const at = (event: Item) => ({ ...event, output_index: 1 });
   return stream(sse([CREATED,

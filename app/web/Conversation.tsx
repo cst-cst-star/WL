@@ -146,8 +146,13 @@ export function Composer({ label, placeholder, actions, streaming, onStop, draft
     setBusy(false);
   };
   const run = (action: Action) => attempt(async () => {
-    await action.run(text.trim() || (action.fallback ?? ""));
-    setText("");
+    setText("");   // at once, so that what is typed next is not taken away when the answer to this comes
+    try {
+      await action.run(text.trim() || (action.fallback ?? ""));
+    } catch (error) {
+      setText((typed) => typed ? `${text}\n${typed}` : text);
+      throw error;
+    }
   });
   const onKey = (event: KeyboardEvent) => {
     // Enter also confirms a word in a Chinese input method.

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { Workspaces } from "../server/adapters/workspace.ts";
 import { tempDir, writeFile } from "./fixtures/temp.ts";
 
@@ -105,4 +105,15 @@ test("a file that is too large is refused before it is read", () => {
   fs.truncateSync(path.join(space.folder, "a.txt"), 3 * 1024 ** 3);   // sparse: takes no room, and is more than Node reads at once
   expect(() => space.read("a.txt")).toThrow(code("file_too_large"));
   expect(space.freeze("a.txt")).toBeNull();
+});
+
+test("a workspace that is a link is not even looked through", () => {
+  const { dir, space } = setup();
+  fs.mkdirSync(path.dirname(space.folder), { recursive: true });
+  fs.symlinkSync(dir, space.folder, "junction");
+  const looked = vi.spyOn(fs, "readdirSync");
+  try {
+    expect(space.list()).toEqual([]);
+    expect(looked).not.toHaveBeenCalled();
+  } finally { looked.mockRestore(); }
 });

@@ -72,14 +72,14 @@ test("what the AI did is shown at once and kept with the answer", async () => {
   asked[0]?.use("write_file", { name: "arp.html", content: "<p>旧</p>" });
   expect(events.at(-1)).toMatchObject({ type: "message", message: { status: "streaming", text: "我先看书。", steps: [{ kind: "contents" }, { kind: "pages", from: 1, to: 2 }, { kind: "write" }] } });
   asked[0]?.round(5);
-  asked[0]?.send({ type: "search", query: "ARP", url: null });
+  asked[0]?.send({ type: "search", query: "ARP", url: null, failed: true });
   for (const title of ["ARP", "又一次"]) asked[0]?.send({ type: "source", source: { url: "https://example.org/", title } });
   asked[0]?.say("![图](arp.html)"); asked[0]?.done();
   await settle();
   const version = workspaces.of(book.id).freeze("arp.html")?.version;
   expect(open().messages(id)[1]).toMatchObject({
     status: "done", text: "我先看书。\n\n![图](arp.html)", usage: USED, sources: [{ url: "https://example.org/", title: "ARP" }], files: [{ name: "arp.html", version }],
-    steps: [{ kind: "contents" }, { kind: "pages" }, { kind: "write", name: "arp.html" }, { kind: "web", query: "ARP" }],
+    steps: [{ kind: "contents" }, { kind: "pages" }, { kind: "write", name: "arp.html" }, { kind: "web", query: "ARP", failed: true }],
   });
 });
 
@@ -369,4 +369,24 @@ test("the answer being written is not one of the earlier conversations", async (
   await settle();
   await new Promise((done) => setTimeout(done, 20));
   expect(asked[0]?.use("search_history", { words: "开头" }).text).toBe("Nothing found.");
+});
+
+test("a mark that was cut off with the answer is not kept", async () => {
+  const { service, section, asked, open } = await study();
+  const { id } = service.mainThread(section.id);
+  service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.say("见表 citeturn0sea"); asked[0]?.fail(new WlError("network", "offline", "连不上。", { retryable: true }));
+  await settle();
+  expect(open().messages(id)[1]).toMatchObject({ status: "interrupted", text: "见表" });
+});
+
+test("what a crash left of an answer is part of the conversation from then on", async () => {
+  const { service, section, asked, store } = await study();
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = store.addQuestion(id, "先问", null, 1);
+  store.update(assistantMessageId, { text: "写到一半", citations: [], steps: [], sources: [], files: [], usage: null, status: "streaming", error: null });
+  service.send(id, ask("最后一句是什么意思"));
+  await settle();
+  expect(asked[0]?.request.turns.map(({ text }) => text)).toEqual(["先问", "写到一半", "最后一句是什么意思"]);
 });

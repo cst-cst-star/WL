@@ -8,6 +8,8 @@ import type { AgentTool } from "./model.ts";
 /** Characters: of one result, and of all results for one question. */
 const LIMITS = { resultChars: 60_000, totalChars: 300_000 };
 const CUT = "\n[cut: too long, ask for less at a time]";
+/** Longer texts are handed out in parts of this many characters. */
+const PART = 50_000;
 const MAX_FOUND = 40;
 const EXCERPT = 300;
 
@@ -24,6 +26,8 @@ export type Environment = {
 type Reports = { step: (step: Step) => void; file: (file: FileRef) => void };
 /** `Step` without `failed`, which is known only after the tool has run. */
 type Doing<S = Step> = S extends Step ? Omit<S, "failed"> : never;
+
+const Part = z.int().min(1).optional().describe("Which part, from 1. Leave it out for the first.");
 
 /** A reason the model can act on. */
 class Refusal extends Error {}
@@ -98,11 +102,11 @@ function historyTools(history: () => Conversation[], define: Define): AgentTool[
         return listed(all().flatMap((past) => past.messages.filter((message) => holds(message.text, words))
           .map((message) => `${label(past)}, ${speaker(message.role)}: ${excerpt(message.text, words)}`)), "message");
       }),
-    define("read_history", "One earlier conversation in full.", z.object({ conversation: z.string().describe("A number from search_history, such as c3.") }),
-      () => ({ kind: "history", words: null }), ({ conversation }) => {
+    define("read_history", "One earlier conversation in full. A long one comes in parts.", z.object({ conversation: z.string().describe("A number from search_history, such as c3."), part: Part }),
+      () => ({ kind: "history", words: null }), ({ conversation, part }) => {
         const past = /^c\d+$/.test(conversation) ? all()[Number(conversation.slice(1)) - 1] : undefined;
         if (!past) throw new Refusal(`There is no conversation ${JSON.stringify(conversation)}. search_history lists them.`);
-        return [label(past), ...past.messages.map((message) => `${speaker(message.role)}: ${message.text}`)].join("\n\n");
+        return partOf([label(past), ...past.messages.map((message) => `${speaker(message.role)}: ${message.text}`)].join("\n\n"), part);
       }),
   ];
 }
@@ -111,7 +115,7 @@ function fileTools(workspace: Files, on: Reports, define: Define): AgentTool[] {
   return [
     define("list_files", "The files in your own workspace for this book. They stay from one conversation to the next.", z.object({}), () => ({ kind: "files" }), () =>
       workspace.list().map(({ name, bytes }) => `${name} (${bytes} bytes)`).join("\n") || "The workspace is empty."),
-    define("read_file", "The text of a file in your workspace.", z.object({ name: z.string() }), ({ name }) => ({ kind: "read", name }), ({ name }) => workspace.read(name)),
+    define("read_file", "The text of a file in your workspace. A long one comes in parts.", z.object({ name: z.string(), part: Part }), ({ name }) => ({ kind: "read", name }), ({ name, part }) => partOf(workspace.read(name), part)),
     define("write_file", "Writes a text file in your workspace, replacing one of the same name. To show an HTML page or an SVG picture in the answer, put ![title](name) on a line of its own "
       + "where it belongs. An HTML page must be a single file with its styles and scripts inside: it runs without network access and cannot load anything.",
       z.object({ name: z.string().describe("A path inside the workspace, such as arp.html"), content: z.string() }), ({ name }) => ({ kind: "write", name }), ({ name, content }) => {
@@ -120,6 +124,12 @@ function fileTools(workspace: Files, on: Reports, define: Define): AgentTool[] {
         return `Written: ${file.name}`;
       }),
   ];
+}
+
+function partOf(text: string, part = 1): string {
+  const parts = Math.max(1, Math.ceil(text.length / PART));
+  if (part > parts) throw new Refusal(`There are only ${parts} parts.`);
+  return parts === 1 ? text : `${text.slice((part - 1) * PART, part * PART)}\n[part ${part} of ${parts}]`;
 }
 
 const speaker = (role: "user" | "assistant") => role === "user" ? "Learner" : "AI";

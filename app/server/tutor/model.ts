@@ -10,7 +10,7 @@ export type AgentTool = {
 /** `system` may be empty: then the model gets no instructions at all. */
 export type ModelRequest = { system: string; turns: ChatTurn[]; tools: AgentTool[]; webSearch: boolean; signal: AbortSignal };
 /** `usage` counts everything since the question. A round is one request to the model; it takes another one to read what its tools returned. */
-export type ModelEvent = { type: "delta"; text: string } | { type: "search"; query: string | null; url: string | null }
+export type ModelEvent = { type: "delta"; text: string } | { type: "search"; query: string | null; url: string | null; failed: boolean }
   | { type: "source"; source: WebSource } | { type: "round"; usage: Usage } | { type: "done"; usage: Usage; rounds: number };
 
 export interface ModelClient {

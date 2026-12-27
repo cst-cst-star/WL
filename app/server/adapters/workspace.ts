@@ -60,7 +60,7 @@ class Folder implements Workspace {
   }
 
   list() {
-    if (!fs.existsSync(this.folder)) return [];
+    if (!fs.existsSync(this.folder) || this.#isLink()) return [];
     return fs.readdirSync(this.folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).flatMap((entry) => {
       const file = path.join(entry.parentPath, entry.name);
       const name = path.relative(this.folder, file).split(path.sep).join("/");
@@ -105,6 +105,8 @@ class Folder implements Workspace {
     return at && content ? { name: at.name, version: saving(() => this.#keep(content), "再试一次") } : null;
   }
 
+  #isLink(): boolean { return fs.lstatSync(this.folder, { throwIfNoEntry: false })?.isSymbolicLink() ?? false; }
+
   #exists(name: string): { name: string; file: string } | null {
     try {
       const at = this.#locate(name);
@@ -119,7 +121,7 @@ class Folder implements Workspace {
   #locate(name: string): { name: string; file: string } {
     const parts = name.replace(/^\.[/\\]/, "").split(/[/\\]/);
     if (name.length > MAX_NAME || parts.some((part) => !part || part === ".." || UNSAFE.test(part))) throw refused(name);
-    if (fs.lstatSync(this.folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw refused(name);
+    if (this.#isLink()) throw refused(name);
     let file = this.folder;
     for (const [i, part] of parts.entries()) {
       file = path.join(file, part);

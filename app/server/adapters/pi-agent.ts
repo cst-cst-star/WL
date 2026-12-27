@@ -74,7 +74,7 @@ function withPlanSettings(payload: unknown, webSearch: boolean): unknown {
 
 const SearchCall = z.object({
   type: z.literal("response.output_item.done"),
-  item: z.object({ type: z.literal("web_search_call"), action: z.object({ query: z.string().nullish(), queries: z.array(z.string()).nullish(), url: z.string().nullish() }).nullish() }),
+  item: z.object({ type: z.literal("web_search_call"), status: z.string().nullish(), action: z.object({ query: z.string().nullish(), queries: z.array(z.string()).nullish(), url: z.string().nullish() }).nullish() }),
 });
 const Annotation = z.object({ type: z.literal("response.output_text.annotation.added"), annotation: z.object({ type: z.literal("url_citation"), url: z.string(), title: z.string().nullish() }) });
 
@@ -82,8 +82,8 @@ const Annotation = z.object({ type: z.literal("response.output_text.annotation.a
 function found(event: unknown): ModelEvent[] {
   const search = SearchCall.safeParse(event);
   if (search.success) {
-    const { action } = search.data.item;
-    return [{ type: "search", query: action?.query ?? action?.queries?.[0] ?? null, url: action?.url ?? null }];
+    const { action, status } = search.data.item;
+    return [{ type: "search", query: action?.query ?? action?.queries?.[0] ?? null, url: action?.url ?? null, failed: status === "failed" }];
   }
   const cited = Annotation.safeParse(event);
   if (!cited.success) return [];

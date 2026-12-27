@@ -156,3 +156,19 @@ test("a setting nobody has edited is read again each time the panel opens", asyn
   await screen.findByDisplayValue("新");
   expect(setting).toHaveBeenCalledTimes(3);
 });
+
+test("words marked in an answer do not come along to another section", async () => {
+  const other = { ...SECTION, id: "s2", title: "4.3 指令", order: 1 };
+  const answer = { id: "m", threadId: "t", order: 0, role: "assistant", text: "间接寻址", status: "done", error: null, selection: null, citations: [], steps: [], sources: [], files: [], usage: null, createdAt: "" };
+  setup({}, { sections: () => Promise.resolve([SECTION, other]),
+    events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [answer] } as unknown as StudyEvent))); return () => {}; } });
+  fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));
+  const words = await screen.findByText("间接寻址");
+  getSelection()?.selectAllChildren(words);
+  fireEvent.mouseUp(words);
+  await screen.findByRole("button", { name: "取消选中" });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /4\.3 指令/ }));
+  await screen.findByRole("heading", { name: "4.3 指令" });
+  expect(screen.queryByRole("button", { name: "取消选中" })).toBeNull();
+});

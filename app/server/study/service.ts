@@ -4,7 +4,7 @@ import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
-import { splitUnfinished, stripMarkers } from "../tutor/markers.ts";
+import { dropCutOff, splitUnfinished, stripMarkers } from "../tutor/markers.ts";
 import type { ModelClient, ModelRequest } from "../tutor/model.ts";
 import { buildTurns, type PastTurn } from "../tutor/request.ts";
 import { toolbox } from "../tutor/tools.ts";
@@ -202,7 +202,7 @@ export class StudyService {
           roundOver = false;
           raw += event.text;
           say(splitUnfinished(raw)[0]);
-        } else if (event.type === "search") report({ steps: [...running.now.steps, { kind: "web", query: event.query, url: event.url, failed: false }] });
+        } else if (event.type === "search") report({ steps: [...running.now.steps, { kind: "web", query: event.query, url: event.url, failed: event.failed }] });
         else if (event.type === "source") {
           if (!running.now.sources.some(({ url }) => url === event.source.url)) report({ sources: [...running.now.sources, event.source] });
         } else if (event.type === "round") {
@@ -212,7 +212,7 @@ export class StudyService {
         }
       }
     } finally {
-      say(raw);
+      say(dropCutOff(raw));
       if (timer) clearTimeout(timer);
       this.#keepFiles(running);
     }
@@ -256,7 +256,8 @@ export class StudyService {
       system: main ? setting.text : "", webSearch: setting.webSearch, tools,
       turns: buildTurns({
         origin: !origin ? null : "selection" in origin ? { picked: picked(origin.selection) } : { quote: origin.quote },
-        history: all.slice(0, at).filter((message) => message.text.trim() && message.status !== "streaming").map(past), question: past(question),
+        // One still called "streaming" was cut off by a crash: a thread writes one answer at a time.
+        history: all.slice(0, at).filter((message) => message.text.trim()).map(past), question: past(question),
       }),
     };
   }

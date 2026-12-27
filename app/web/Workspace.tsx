@@ -63,6 +63,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const openSection = (section: Section) => {
     remember(`section:${book.id}`, section.id);
     setOpenId(section.id);
+    if (section.id !== openId) setAttached((now) => now && "quote" in now ? null : now);   // its answer belongs to the section left
     setShowContents(false);
     setTarget({ page: section.startPage });
     act(api.openSection(section.id));

@@ -139,3 +139,16 @@ test("results are cut at one limit, and refused after another", () => {
   expect(run("read_pages", { from: 1, to: 1 }).text).toHaveLength(40);   // all that is left
   expect(run("read_pages", { from: 1, to: 1 })).toEqual({ text: "Enough has been read for one question. Answer with what you have.", failed: true });
 });
+
+test("what is too long for one result can be read to its end, part by part", () => {
+  const long = `${"甲".repeat(70_000)}中间${"乙".repeat(50_000)}结尾`;
+  const { run, workspace } = setup({ history: () => [{ title: "1.1 ARP", kind: "main", messages: [{ role: "assistant", text: long }] }] });
+  workspace.write("a.txt", long);
+  for (const [name, input] of [["read_history", { conversation: "c1" }], ["read_file", { name: "a.txt" }]] as const) {
+    const first = run(name, input).text;
+    expect(first).toMatch(/\[part 1 of 3\]$/);
+    expect(run(name, { ...input, part: 2 }).text).toContain("中间");
+    expect(run(name, { ...input, part: 3 }).text).toContain("结尾");
+  }
+  expect(run("read_file", { name: "a.txt", part: 4 })).toMatchObject({ failed: true, text: expect.stringContaining("3") as string });
+});

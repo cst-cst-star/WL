@@ -255,3 +255,15 @@ test("a second side question takes the place of the first, which is stopped", as
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(api.stop).toHaveBeenCalledWith("side");
 });
+
+test("what is typed while a question is on its way is not lost", async () => {
+  let arrived = () => {};
+  setup({ ask: () => new Promise((resolve) => { arrived = () => resolve(undefined); }) });
+  const input = await box();
+  await userEvent.type(input, "第一问{Enter}");
+  await userEvent.type(input, "第二问");
+  expect(input.value).toBe("第二问");
+  arrived();
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "发送" }).disabled).toBe(false));
+  expect(input.value).toBe("第二问");
+});
