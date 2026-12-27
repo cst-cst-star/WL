@@ -83,6 +83,35 @@ export type ThreadKind = z.infer<typeof ThreadKind>;
 export const Citation = z.object({ ref: z.string(), page: Page });
 export type Citation = z.infer<typeof Citation>;
 
+/** One thing the AI did while answering. The pages of `pages` and the name of a file can be opened from the answer. */
+const failed = z.boolean();
+export const Step = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("contents"), failed }),
+  z.object({ kind: z.literal("pages"), from: Page, to: Page, failed }),
+  z.object({ kind: z.literal("book"), words: z.string(), failed }),
+  z.object({ kind: z.literal("web"), query: z.string().nullable(), url: z.string().nullable(), failed }),
+  z.object({ kind: z.literal("history"), words: z.string().nullable(), failed }),
+  z.object({ kind: z.literal("files"), failed }),
+  z.object({ kind: z.literal("read"), name: z.string(), failed }),
+  z.object({ kind: z.literal("write"), name: z.string(), failed }),
+]);
+export type Step = z.infer<typeof Step>;
+
+export const WebSource = z.object({ url: z.url({ protocol: /^https?$/ }), title: z.string() });
+export type WebSource = z.infer<typeof WebSource>;
+
+/** A file the AI wrote, as it was at one moment: `version` is the SHA-256 of its content. */
+export const FileRef = z.object({ name: z.string(), version: z.string().regex(/^[0-9a-f]{64}$/) });
+export type FileRef = z.infer<typeof FileRef>;
+
+/** Tokens. `input` leaves out what was `cached`. */
+export const Usage = z.object({ input: z.number(), cached: z.number(), output: z.number() });
+export type Usage = z.infer<typeof Usage>;
+
+/** What the learner asks of the AI in one book. `text` is sent as it is, and nothing is added to it. */
+export const BookSetting = z.object({ text: z.string().max(20_000), webSearch: z.boolean() });
+export type BookSetting = z.infer<typeof BookSetting>;
+
 /** A stored selection without its picture, which is served on its own. */
 export const SelectionInfo = z.object({ id: z.string(), page: Page, text: z.string(), hasImage: z.boolean() });
 export type SelectionInfo = z.infer<typeof SelectionInfo>;
@@ -97,10 +126,14 @@ export type Thread = z.infer<typeof Thread>;
 export const MessageStatus = z.enum(["streaming", "done", "interrupted", "failed"]);
 export type MessageStatus = z.infer<typeof MessageStatus>;
 
-/** `error.message` is in Chinese and says why an answer is not complete. `interrupted` keeps the text that had arrived. */
+/**
+ * `error.message` is in Chinese and says why an answer is not complete. `interrupted` keeps the text that had arrived.
+ * Only answers from before version 6 have `citations`; later ones show the pages of their `steps`.
+ */
 export const Message = z.object({
   id: z.string(), threadId: z.string(), order: z.number().int().min(0), role: z.enum(["user", "assistant"]), text: z.string(),
   selection: SelectionInfo.nullable(), status: MessageStatus, error: ApiError.shape.error.nullable(), citations: z.array(Citation),
+  steps: z.array(Step), sources: z.array(WebSource), files: z.array(FileRef), usage: Usage.nullable(),
 });
 export type Message = z.infer<typeof Message>;
 
@@ -115,8 +148,8 @@ export const StudyEvent = z.discriminatedUnion("type", [
 ]);
 export type StudyEvent = z.infer<typeof StudyEvent>;
 
-/** What the learner says. A side question's first message leaves `selection` out: the thread starts from it. */
-export const Question = z.object({ text: z.string().trim().min(1).max(20_000), selection: SelectionInput.nullable() });
+/** What the learner says. A side question's first message leaves `selection` out: the thread starts from it. `page` is the one in view. */
+export const Question = z.object({ text: z.string().trim().min(1).max(20_000), selection: SelectionInput.nullable(), page: Page.nullable() });
 export type Question = z.infer<typeof Question>;
 export const NewSide = z.union([z.object({ selection: SelectionInput }), z.object({ messageId: z.string(), quote: z.string().trim().min(1).max(20_000) })]);
 export type NewSide = z.infer<typeof NewSide>;

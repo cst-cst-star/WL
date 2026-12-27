@@ -81,7 +81,7 @@ export const api = {
   threads: (sectionId: string) => call(z.object({ main: Thread, sides: z.array(SideSummary) }), "GET", `/sections/${sectionId}/threads`),
   events,
   openSide: (sectionId: string, from: NewSide) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
-  ask: async (threadId: string, text: string, selection: SelectionInput | null) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection }); },
+  ask: async (threadId: string, text: string, selection: SelectionInput | null) => { await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, selection, page: null }); },
   stop: (threadId: string) => call(Nothing, "POST", `/threads/${threadId}/stop`),
   retryAnswer: (messageId: string) => call(Nothing, "POST", `/messages/${messageId}/retry`),
   selectionImageUrl: (selectionId: string) => `/api/selections/${selectionId}/image`,

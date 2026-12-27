@@ -195,7 +195,8 @@ test("a file that was only touched, not changed, is still the book", async () =>
   expect(await store.bookFile(book.id)).toBe(file);
 });
 
-const WITHOUT_TALKS = "DROP TABLE messages; DROP TABLE threads; DROP TABLE selections;";   // added in version 5
+/** Undoes versions 5 and 6. */
+const WITHOUT_TALKS = "ALTER TABLE books DROP COLUMN setting; ALTER TABLE books DROP COLUMN web_search; DROP TABLE messages; DROP TABLE threads; DROP TABLE selections;";
 
 test("a database from the first trial version is upgraded with its content", async () => {
   const { dir, db, store } = library();

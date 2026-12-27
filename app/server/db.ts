@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { WlError } from "./errors.ts";
 
 /** One entry per schema version; never edit an entry that has been released, append a new one. */
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `CREATE TABLE books (
      id TEXT PRIMARY KEY, title TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE,
      page_count INTEGER NOT NULL, kind TEXT NOT NULL, added_at TEXT NOT NULL
@@ -48,6 +48,13 @@ const MIGRATIONS = [
      selection_id TEXT REFERENCES selections(id), status TEXT NOT NULL, error TEXT, citations TEXT NOT NULL DEFAULT '[]',
      UNIQUE (thread_id, ord)
    ) STRICT;`,
+  `ALTER TABLE books ADD COLUMN setting TEXT NOT NULL DEFAULT '讲完整一些，配上图解、例子和易错点。';
+   ALTER TABLE books ADD COLUMN web_search INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE messages ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE messages ADD COLUMN files TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE messages ADD COLUMN usage TEXT;
+   ALTER TABLE messages ADD COLUMN page INTEGER;`,
 ];
 
 export function openDb(file: string): DatabaseSync {

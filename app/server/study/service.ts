@@ -17,14 +17,14 @@ type Deps = {
   store: StudyStore; library: LibraryStore; models: Pick<ModelClient, "stream">; log: Log; saveEveryMs?: number;
   blocks: (bookId: string, first: number, last: number) => Block[];
 };
-type Words = Pick<Message, "text" | "citations">;
+type Words = Pick<Message, "text" | "citations" | "steps" | "sources" | "files" | "usage">;
 type Ending = Words & Pick<Message, "status" | "error">;
 /**
  * An answer being written. `now` runs ahead of the database by at most one saving interval. `before` is what an earlier
  * attempt had written: it is kept until this one has more, so trying again never loses anything.
  */
 type Running = { thread: Thread; messageId: string; now: Words; before: Words; abort: AbortController; unsaved: WlError | null; ended: Promise<void> };
-const NOTHING: Words = { text: "", citations: [] };
+const NOTHING: Words = { text: "", citations: [], steps: [], sources: [], files: [], usage: null };
 
 /**
  * Runs conversations. An answer belongs to its thread, not to the page that asked for it: it goes on when nobody listens.
@@ -71,10 +71,10 @@ export class StudyService {
 
   selectionImage(selectionId: string): Buffer { return this.#deps.store.image(selectionId); }
 
-  send(threadId: string, { text, selection }: Question): { userMessageId: string; assistantMessageId: string } {
+  send(threadId: string, { text, selection, page }: Question): { userMessageId: string; assistantMessageId: string } {
     const thread = this.#idle(threadId);
     const { bookId } = this.#deps.library.getSection(thread.sectionId);
-    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection));
+    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), page);
     this.#publish(threadId, { type: "message", message: this.#deps.store.message(ids.userMessageId) });
     this.#start(thread, ids.assistantMessageId, NOTHING);
     return ids;
@@ -89,7 +89,7 @@ export class StudyService {
       throw new WlError("logic", "nothing_to_retry", "只能重试最后一个没有完成的回答。");
     }
     this.#deps.store.update(messageId, { ...last, status: "streaming", error: null });
-    this.#start(thread, messageId, { text: last.text, citations: last.citations });
+    this.#start(thread, messageId, last);
   }
 
   async stop(threadId: string): Promise<void> {
@@ -177,7 +177,7 @@ export class StudyService {
     const show = (settled: string) => {
       const now = resolveCitations(settled, refs);
       const added = now.text.slice(running.now.text.length);
-      running.now = now;
+      running.now = { ...NOTHING, ...now };
       if (!added) return;
       this.#publish(running.thread.id, { type: "delta", messageId: running.messageId, text: added });
       timer ??= setTimeout(() => { timer = null; this.#save(running); }, this.#deps.saveEveryMs ?? 500);

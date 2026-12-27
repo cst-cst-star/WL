@@ -12,7 +12,7 @@ const MAIN: Thread = { id: "main", sectionId: "s", kind: "main", origin: null };
 const PICKED: SelectionInput = { page: 2, bbox: [0, 0, 1, 1], blockIds: ["x"], text: "间接寻址", image: null };
 const SIDE: Thread = { id: "side", sectionId: "s", kind: "side", origin: { selection: { id: "sel", page: 2, text: "间接寻址", hasImage: false } } };
 const message = (threadId: string, order: number, text: string, over: Partial<Message> = {}): Message => ({
-  id: `${threadId}-${order}`, threadId, order, role: order % 2 ? "assistant" : "user", text, selection: null, status: "done", error: null, citations: [], ...over,
+  id: `${threadId}-${order}`, threadId, order, role: order % 2 ? "assistant" : "user", text, selection: null, status: "done", error: null, citations: [], steps: [], sources: [], files: [], usage: null, ...over,
 });
 
 function setup({ talk = {}, sides = [], attached = null, ...replace }: { talk?: Record<string, Message[]>; sides?: SideSummary[]; attached?: Attached | null } & Partial<Api> = {}) {

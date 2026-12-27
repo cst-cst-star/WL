@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { Message, SelectionInfo, Thread, type SelectionInput } from "../../shared/contracts.ts";
+import { BookSetting, Message, SelectionInfo, Thread, type SelectionInput } from "../../shared/contracts.ts";
 import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 import type { Picked } from "../tutor/context.ts";
@@ -11,13 +11,13 @@ import type { Picked } from "../tutor/context.ts";
 const SELECTION = "s.id AS sId, s.page AS sPage, s.text AS sText, s.has_image AS sHasImage";
 const THREADS = `SELECT t.id, t.section_id AS sectionId, t.kind, t.message_id AS messageId, t.quote, ${SELECTION}
   FROM threads t LEFT JOIN selections s ON s.id = t.selection_id`;
-const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, ${SELECTION}
+const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, m.steps, m.sources, m.files, m.usage, ${SELECTION}
   FROM messages m LEFT JOIN selections s ON s.id = m.selection_id`;
 const PNG_URL = "data:image/png;base64,";
 const PickedRow = z.object({ page: z.number(), text: z.string(), blockIds: z.string(), hasImage: z.number() });
 
 type Row = Record<string, unknown>;
-type Ending = Pick<Message, "text" | "status" | "error" | "citations">;
+type Ending = Pick<Message, "text" | "status" | "error" | "citations" | "steps" | "sources" | "files" | "usage">;
 export type NewOrigin = { selectionId: string } | { messageId: string; quote: string };
 
 /** Conversations in the database; the pictures of selections lie beside it as files. */
@@ -30,6 +30,17 @@ export class StudyStore {
     this.#imageDir = imageDir;
   }
 
+  setting(bookId: string): BookSetting {
+    const row = this.#db.prepare("SELECT setting AS text, web_search AS webSearch FROM books WHERE id = ?").get(bookId);
+    if (!row) throw bookMissing();
+    return BookSetting.parse({ text: row.text, webSearch: row.webSearch === 1 });
+  }
+
+  saveSetting(bookId: string, { text, webSearch }: BookSetting): void {
+    const { changes } = write(() => this.#db.prepare("UPDATE books SET setting = ?, web_search = ? WHERE id = ?").run(text, webSearch ? 1 : 0, bookId));
+    if (!changes) throw bookMissing();
+  }
+
   mainThread(sectionId: string): Thread | null {
     const row = this.#db.prepare(`${THREADS} WHERE t.section_id = ? AND t.kind = 'main'`).get(sectionId);
     return row ? toThread(row) : null;
@@ -37,6 +48,13 @@ export class StudyStore {
 
   sides(sectionId: string): Thread[] {
     return this.#db.prepare(`${THREADS} WHERE t.section_id = ? AND t.kind = 'side' ORDER BY t.ord`).all(sectionId).map(toThread);
+  }
+
+  /** Every conversation of a book in which something was asked, in the order they began. */
+  pastConversations(bookId: string): { thread: Thread; sectionTitle: string; messages: Message[] }[] {
+    return this.#db.prepare(`SELECT t.id, c.title FROM threads t JOIN sections c ON c.id = t.section_id
+      WHERE c.book_id = ? AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id) ORDER BY t.rowid`).all(bookId)
+      .map((row) => ({ thread: this.thread(String(row.id)), sectionTitle: String(row.title), messages: this.messages(String(row.id)) }));
   }
 
   thread(id: string): Thread {
@@ -65,20 +83,26 @@ export class StudyStore {
   }
 
   /** Stores a question together with the empty answer that is about to be written. */
-  addQuestion(threadId: string, text: string, selectionId: string | null): { userMessageId: string; assistantMessageId: string } {
+  addQuestion(threadId: string, text: string, selectionId: string | null, page: number | null): { userMessageId: string; assistantMessageId: string } {
     const ids = { userMessageId: randomUUID(), assistantMessageId: randomUUID() };
     write(() => transaction(this.#db, () => {
       const next = Number(this.#db.prepare("SELECT COALESCE(MAX(ord) + 1, 0) AS next FROM messages WHERE thread_id = ?").get(threadId)?.next);
-      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status) VALUES (?, ?, ?, ?, ?, ?, ?)");
-      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done");
-      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming");
+      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page);
+      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null);
     }));
     return ids;
   }
 
-  update(messageId: string, { text, status, error, citations }: Ending): void {
-    write(() => this.#db.prepare("UPDATE messages SET text = ?, status = ?, error = ?, citations = ? WHERE id = ?")
-      .run(text, status, error && JSON.stringify(error), JSON.stringify(citations), messageId));
+  /** The page of the book that was in view when a question was asked. */
+  viewedPage(messageId: string): number | null {
+    return z.number().nullable().parse(this.#db.prepare("SELECT page FROM messages WHERE id = ?").get(messageId)?.page ?? null);
+  }
+
+  update(messageId: string, { text, status, error, citations, steps, sources, files, usage }: Ending): void {
+    write(() => this.#db.prepare("UPDATE messages SET text = ?, status = ?, error = ?, citations = ?, steps = ?, sources = ?, files = ?, usage = ? WHERE id = ?")
+      .run(text, status, error && JSON.stringify(error), JSON.stringify(citations), JSON.stringify(steps), JSON.stringify(sources),
+        JSON.stringify(files), usage && JSON.stringify(usage), messageId));
   }
 
   addSelection(bookId: string, { page, bbox, blockIds, text, image }: SelectionInput): string {
@@ -123,6 +147,8 @@ export class StudyStore {
 
 const write = <T>(work: () => T): T => saving(work, "再试一次");
 
+const bookMissing = () => new WlError("data", "book_missing", "找不到这本书。");
+
 const toSelection = ({ sId, sPage, sText, sHasImage }: Row): SelectionInfo | null =>
   sId === null ? null : SelectionInfo.parse({ id: sId, page: sPage, text: sText, hasImage: sHasImage === 1 });
 
@@ -134,4 +160,7 @@ function toThread(row: Row): Thread {
 
 const parsed = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value;
 const toMessage = (row: Row): Message =>
-  Message.parse({ ...row, selection: toSelection(row), error: parsed(row.error), citations: parsed(row.citations) });
+  Message.parse({
+    ...row, selection: toSelection(row), error: parsed(row.error), citations: parsed(row.citations),
+    steps: parsed(row.steps), sources: parsed(row.sources), files: parsed(row.files), usage: parsed(row.usage),
+  });

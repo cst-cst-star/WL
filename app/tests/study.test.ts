@@ -3,7 +3,8 @@ import type { StudyEvent } from "../shared/contracts.ts";
 import { WlError } from "../server/errors.ts";
 import { PNG, picked, settle, study } from "./fixtures/study.ts";
 
-const ask = (text: string) => ({ text, selection: null });
+const NO_WORK = { steps: [], sources: [], files: [], usage: null };
+const ask = (text: string) => ({ text, selection: null, page: null });
 const quota = () => new WlError("resource", "quota_exceeded", "额度用完了。");
 const code = (name: string) => expect.objectContaining({ code: name }) as unknown;
 
@@ -11,7 +12,7 @@ test("a question is answered, its citations become pages, and both are there aft
   const { service, section, asked, open, texts } = await study();
   const thread = service.mainThread(section.id);
   expect(service.mainThread(section.id)).toEqual(thread);
-  const ids = service.send(thread.id, { text: "为什么", selection: picked({ text: "间接寻址" }) });
+  const ids = service.send(thread.id, { text: "为什么", selection: picked({ text: "间接寻址" }), page: null });
   await settle();
   expect(texts(0)).toContain("[b2] 第2页的正文");
   expect(texts(0)).not.toContain("第4页");
@@ -19,9 +20,9 @@ test("a question is answered, its citations become pages, and both are there aft
   asked[0]?.say("因为[b"); asked[0]?.say("2]。"); asked[0]?.done();
   await settle();
   expect(open().messages(thread.id)).toEqual([
-    { id: ids.userMessageId, threadId: thread.id, order: 0, role: "user", text: "为什么", status: "done", error: null, citations: [],
+    { id: ids.userMessageId, threadId: thread.id, order: 0, role: "user", text: "为什么", status: "done", error: null, citations: [], ...NO_WORK,
       selection: { id: expect.any(String) as string, page: 1, text: "间接寻址", hasImage: false } },
-    { id: ids.assistantMessageId, threadId: thread.id, order: 1, role: "assistant", text: "因为（p.2）。", status: "done", error: null, citations: [{ ref: "b2", page: 2 }], selection: null },
+    { id: ids.assistantMessageId, threadId: thread.id, order: 1, role: "assistant", text: "因为（p.2）。", status: "done", error: null, citations: [{ ref: "b2", page: 2 }], ...NO_WORK, selection: null },
   ]);
 });
 
@@ -213,8 +214,8 @@ test("things that do not belong together are refused", async () => {
   const main = service.mainThread(section.id);
   expect(() => service.mainThread("nope")).toThrow(code("section_missing"));
   expect(() => service.messages("nope")).toThrow(code("thread_missing"));
-  expect(() => service.send(main.id, { text: "x", selection: picked({ page: 9 }) })).toThrow(code("bad_selection"));
-  expect(() => service.send(main.id, { text: "x", selection: picked({ blockIds: ["nope"] }) })).toThrow(code("bad_selection"));
+  expect(() => service.send(main.id, { text: "x", selection: picked({ page: 9 }), page: null })).toThrow(code("bad_selection"));
+  expect(() => service.send(main.id, { text: "x", selection: picked({ blockIds: ["nope"] }), page: null })).toThrow(code("bad_selection"));
   service.send(main.id, ask("x"));
   const question = service.messages(main.id)[0]?.id ?? "";
   expect(() => service.openSide(section.id, { messageId: question, quote: "x" })).toThrow(code("bad_origin"));

@@ -41,7 +41,7 @@ test("a section opens with its conversation; a question is accepted at once and 
   const response = await send("GET", `/threads/${main.id}/events`);
   expect(response.headers.get("content-type")).toContain("text/event-stream");
   const { events, leave } = listen(response);
-  const accepted = await send("POST", `/threads/${main.id}/messages`, { text: " 讲 ", selection: null });
+  const accepted = await send("POST", `/threads/${main.id}/messages`, { text: " 讲 ", selection: null, page: null });
   expect(accepted.status).toBe(202);
   await settle();
   asked[0]?.say("一\n\n二"); asked[0]?.done();
@@ -57,7 +57,7 @@ test("closing the page does not stop the answer", async () => {
   const { service, section, asked, send, open } = await setup();
   const { main } = await open(section.id);
   const { leave } = listen(await send("GET", `/threads/${main.id}/events`));
-  await send("POST", `/threads/${main.id}/messages`, { text: "讲", selection: null });
+  await send("POST", `/threads/${main.id}/messages`, { text: "讲", selection: null, page: null });
   await settle();
   await leave();
   asked[0]?.say("好"); asked[0]?.done();
@@ -70,7 +70,7 @@ test("a side question starts from a selection, is listed, and its picture can be
   const created = await send("POST", `/sections/${section.id}/sides`, { selection: picked({ image: PNG }) });
   expect(created.status).toBe(201);
   const side = await created.json() as Thread;
-  await send("POST", `/threads/${side.id}/messages`, { text: "图里是什么", selection: null });
+  await send("POST", `/threads/${side.id}/messages`, { text: "图里是什么", selection: null, page: null });
   expect((await open(section.id)).sides).toEqual([{ thread: side, question: "图里是什么" }]);
   const id = side.origin && "selection" in side.origin ? side.origin.selection.id : "";
   const image = await send("GET", `/selections/${id}/image`);
@@ -81,8 +81,8 @@ test("a side question starts from a selection, is listed, and its picture can be
 test("stopping, trying again, and asking while busy", async () => {
   const { section, send, open } = await setup();
   const { main } = await open(section.id);
-  await send("POST", `/threads/${main.id}/messages`, { text: "讲", selection: null });
-  const busy = await send("POST", `/threads/${main.id}/messages`, { text: "讲", selection: null });
+  await send("POST", `/threads/${main.id}/messages`, { text: "讲", selection: null, page: null });
+  const busy = await send("POST", `/threads/${main.id}/messages`, { text: "讲", selection: null, page: null });
   expect(busy.status).toBe(409);
   expect(await busy.json()).toMatchObject({ error: { code: "thread_busy" } });
   expect((await send("POST", `/threads/${main.id}/stop`)).status).toBe(204);
@@ -98,7 +98,7 @@ test("stopping, trying again, and asking while busy", async () => {
 test.each([
   ["GET", "/sections/nope/threads", undefined, 404], ["GET", "/threads/nope/events", undefined, 404], ["POST", "/threads/nope/stop", undefined, 204],
   ["POST", "/messages/nope/retry", undefined, 404], ["GET", "/selections/..%2F..%2Fx/image", undefined, 404],
-  ["POST", "/threads/nope/messages", { text: "  ", selection: null }, 400], ["POST", "/threads/nope/messages", { text: "x" }, 400],
+  ["POST", "/threads/nope/messages", { text: "  ", selection: null, page: null }, 400], ["POST", "/threads/nope/messages", { text: "x" }, 400],
 ])("%s %s with %j is answered with %i", async (method, url, body, status) => {
   const { send } = await setup();
   expect((await send(method, url, body)).status).toBe(status);
