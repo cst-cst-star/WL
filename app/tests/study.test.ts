@@ -344,3 +344,29 @@ test("an answer that could not be stored is logged as such", async () => {
   await settle();
   expect(JSON.parse(logged.at(-1) ?? "")).toMatchObject({ event: "answer", outcome: "interrupted", code: "store_failed" });
 });
+
+test("trying again keeps what an answer without words had done, unless the new one does more", async () => {
+  const { service, section, asked, open } = await study();
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.use("write_file", { name: "a.html", content: "<p>1</p>" });
+  await settle();
+  await service.stop(id);
+  service.retry(assistantMessageId);
+  await settle();
+  asked[1]?.fail(new WlError("network", "offline", "连不上。", { retryable: true }));
+  await settle();
+  expect(open().messages(id)[1]).toMatchObject({ steps: [{ kind: "write", name: "a.html" }], files: [{ name: "a.html" }], error: { code: "offline" } });
+});
+
+test("the answer being written is not one of the earlier conversations", async () => {
+  const { service, section, asked } = await study({ saveEveryMs: 1 });
+  const { id } = service.mainThread(section.id);
+  service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.say("正在写的开头");
+  await settle();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(asked[0]?.use("search_history", { words: "开头" }).text).toBe("Nothing found.");
+});

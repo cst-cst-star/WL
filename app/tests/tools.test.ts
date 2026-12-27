@@ -131,11 +131,11 @@ test("an unforeseen failure tells the model nothing about this computer", () => 
 });
 
 test("results are cut at one limit, and refused after another", () => {
-  const { run } = setup({ blocks: () => [block(1, 0, "长".repeat(100))] }, { resultChars: 50, totalChars: 120 });
+  const { run } = setup({ blocks: () => [block(1, 0, "长".repeat(100))] }, { resultChars: 80, totalChars: 200 });
   const first = run("read_pages", { from: 1, to: 1 });
   expect(first.text).toMatch(/^\[p\.1\]\n长+\n\[cut: .*ask for less/);
-  expect(first.text.match(/长/g)?.length).toBeLessThanOrEqual(50);
-  run("read_pages", { from: 1, to: 1 });
-  run("read_pages", { from: 1, to: 1 });
+  expect(first.text).toHaveLength(80);
+  expect(run("read_pages", { from: 1, to: 1 }).text).toHaveLength(80);
+  expect(run("read_pages", { from: 1, to: 1 }).text).toHaveLength(40);   // all that is left
   expect(run("read_pages", { from: 1, to: 1 })).toEqual({ text: "Enough has been read for one question. Answer with what you have.", failed: true });
 });

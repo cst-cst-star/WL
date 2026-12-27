@@ -249,7 +249,7 @@ export class StudyService {
       book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
       ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
-        title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.text.trim()),
+        title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.id !== messageId && message.text.trim()),
       })).filter(({ messages }) => messages.length) } : {}),
     }, reports);
     return {
@@ -317,6 +317,7 @@ export class StudyService {
 }
 
 const stopped = () => new WlError("logic", "stopped", "已停止。");
-const longer = ({ now, before }: Running): Work => now.text.length >= before.text.length ? now : before;
+const longer = ({ now, before }: Running): Work =>
+  now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now : before;
 
 const withFile = (files: FileRef[], file: FileRef): FileRef[] => [...files.filter(({ name }) => name !== file.name), file];

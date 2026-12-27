@@ -7,6 +7,7 @@ import type { AgentTool } from "./model.ts";
 
 /** Characters: of one result, and of all results for one question. */
 const LIMITS = { resultChars: 60_000, totalChars: 300_000 };
+const CUT = "\n[cut: too long, ask for less at a time]";
 const MAX_FOUND = 40;
 const EXCERPT = 300;
 
@@ -47,7 +48,8 @@ export function toolbox(environment: Environment, on: Reports, limits: Partial<t
         text = error instanceof Refusal || error instanceof WlError ? error.message : "This tool failed for a reason inside WL. Go on without it.";
       }
       on.step({ ...doing(input.data), failed });
-      if (text.length > resultChars) text = `${text.slice(0, resultChars)}\n[cut: too long, ask for less at a time]`;
+      const room = Math.min(resultChars, totalChars - returned);
+      if (text.length > room) text = `${text.slice(0, Math.max(0, room - CUT.length))}${CUT}`.slice(0, room);
       returned += text.length;
       return { text, failed };
     },

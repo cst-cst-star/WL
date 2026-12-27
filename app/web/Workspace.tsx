@@ -21,7 +21,9 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [sectionsRound, setSectionsRound] = useState(0);
   const [openId, setOpenId] = useState(() => recall(`section:${book.id}`));
   const [showContents, setShowContents] = useState(openId === null);
-  const [showSettings, setShowSettings] = useState(false);
+  /** Null until it is first opened; after that it is only hidden, so that what is typed there stays. */
+  const [settings, setSettings] = useState<"shown" | "hidden" | null>(null);
+  const showSettings = settings === "shown";
   const [target, setTarget] = useState(() => ({ page: Math.min(book.pageCount, Number(recall(`page:${book.id}`)) || 1) }));
   const [page, setPage] = useState(target.page);
   const [attached, setAttached] = useState<Attached | null>(null);
@@ -89,11 +91,11 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
           <div className="study-bar">
             <h2>{open?.title ?? "选一节开始"}</h2>
             <div className="row">
-              <button type="button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}>设定</button>
+              <button type="button" aria-expanded={showSettings} onClick={() => setSettings(showSettings ? "hidden" : "shown")}>设定</button>
               <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
             </div>
           </div>
-          {showSettings && <BookSettings api={api} bookId={book.id} onSaved={() => setShowSettings(false)} />}
+          {settings && <div hidden={!showSettings}><BookSettings api={api} bookId={book.id} onSaved={() => setSettings("hidden")} /></div>}
           {showContents && !sections && (
             <div className="study-body">{sectionsProblem
               ? <p role="alert" className="problem">{sectionsProblem} <button type="button" onClick={() => setSectionsRound((n) => n + 1)}>重新读取目录</button></p>

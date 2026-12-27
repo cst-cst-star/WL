@@ -9,7 +9,8 @@ export function fileNameOf(address: string): string | null {
   }
 }
 
-const ADDRESS = /\]\(\s*(?:<([^>\n]+)>|([^\s)]+))/g;
+/** Like Markdown, an address without <> may hold brackets as long as they come in pairs. */
+const ADDRESS = /\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))/g;
 
 /** The names of all files that links and pictures of a Markdown text point to. */
 export const filesIn = (markdown: string): string[] =>

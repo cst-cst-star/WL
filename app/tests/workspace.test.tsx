@@ -126,6 +126,17 @@ test("the setting of the book opens over the conversation and goes away once sav
   fireEvent.click(await screen.findByRole("button", { name: "设定" }));
   await screen.findByDisplayValue("多举例");
   fireEvent.click(screen.getByRole("button", { name: "保存设定" }));
-  await waitFor(() => expect(screen.queryByDisplayValue("多举例")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "保存设定" })).toBeNull());
   expect(saveSetting).toHaveBeenCalledWith("b", { text: "多举例", webSearch: true });
+});
+
+test("a setting that is not saved yet stays when the panel is closed for a moment", async () => {
+  setup({}, { setting: () => Promise.resolve({ text: "多举例", webSearch: true, folder: "/w" }), auth: () => Promise.reject(new ApiFailure("offline", "", true)) });
+  const button = await screen.findByRole("button", { name: "设定" });
+  fireEvent.click(button);
+  fireEvent.change(await screen.findByDisplayValue("多举例"), { target: { value: "写到一半" } });
+  fireEvent.click(button);
+  expect(screen.queryByRole("button", { name: "保存设定" })).toBeNull();
+  fireEvent.click(button);
+  expect(screen.getByDisplayValue("写到一半")).toBeTruthy();
 });
