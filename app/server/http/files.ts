@@ -43,8 +43,10 @@ export function fileRoutes({ files }: { files: Pick<Workspaces, "version"> }): H
         200, { "content-security-policy": FRAME, "referrer-policy": "no-referrer" });
     })
     .get("/files/:version/:name/content", (c) => {
-      if (c.req.header("sec-fetch-dest") !== "iframe") throw new WlError("logic", "forbidden", "这个文件只能从回答里的链接打开。");
       const { version, name } = c.req.param();
+      const use = c.req.header("sec-fetch-dest");
+      // As a picture an SVG runs no scripts and loads nothing, so an answer can show it without a frame.
+      if (use !== "iframe" && !(use === "image" && extensionOf(name) === "svg")) throw new WlError("logic", "forbidden", "这个文件只能从回答里的链接打开。");
       // Not cached: a cached copy would open in a tab without asking here.
       return c.body(contentOf(version), 200, { ...headersFor(name), "cache-control": "no-store" });
     });

@@ -284,3 +284,7 @@ AI 自己决定用不用工具、用哪个、用几次。
 ### R-54 · 与 B2 计划不同的两处：不设 `secure` 和 `htmlLabels`；`Markdown` 多一个 `arriving` 参数
 - **Why:** 计划里的这两项设置来自 Mermaid 12。13.0.0 去掉了 `htmlLabels` 和 `themeCSS`，安全等级等设置固定不能由图的文字修改，类型检查也不接受 `htmlLabels`。Streamdown 只有知道回答还在写时才判断代码块是否写完，所以要把状态传进去。
 - **Cost if wrong:** 低，各是一两行。
+
+### R-55 · `write_file` 的说明里加一句 Mermaid 用法
+- **Why:** 所有者批准的 B2 计划。AI 不知道 WL 会画图就很少会用；设计只允许设定和工具说明两处文字，而设定是所有者的。
+- **Cost if wrong:** 低，删一句。

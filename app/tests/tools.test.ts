@@ -108,6 +108,7 @@ test("files are written and read in the workspace only", () => {
   expect(description).toContain("![");
   expect(description).toMatch(/single file/);
   expect(description).toMatch(/network/);
+  expect(description).toContain("mermaid");
 });
 
 test("input that does not fit is refused with the reason, and is not a step", () => {
