@@ -1,0 +1,76 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test } from "vitest";
+import { Workspaces } from "../server/adapters/workspace.ts";
+import { tempDir, writeFile } from "./fixtures/temp.ts";
+
+const code = (name: string): unknown => expect.objectContaining({ code: name });
+
+function setup() {
+  const dir = tempDir();
+  const workspaces = new Workspaces(path.join(dir, "workspaces"), path.join(dir, "file-versions"));
+  return { dir, workspaces, space: workspaces.of("book-1") };
+}
+
+test.each(["../a.txt", "a/../../b", "/etc/x", "C:\\x.txt", "C:x", "\\\\host\\share\\x", "..\\a", "a.txt:b", "CON", "con.txt", "dir/NUL.html", "a.", "a ", "", ".",
+  "a\0b", "a//b", "x".repeat(300)])("%j is refused", (name) => {
+  const { dir, space } = setup();
+  expect(() => space.write(name, "x")).toThrow(code("outside_workspace"));
+  expect(() => space.read(name)).toThrow(code("outside_workspace"));
+  expect(space.freeze(name)).toBeNull();
+  expect(fs.existsSync(path.join(dir, "a.txt"))).toBe(false);
+});
+
+test("files in folders are written, listed by name and read again", () => {
+  const { space, workspaces } = setup();
+  expect(space.list()).toEqual([]);
+  space.write("图/过程.html", "<p>一</p>");
+  space.write("./b.md", "b");
+  space.write("图\\二.md", "二");
+  expect(space.list()).toEqual([{ name: "b.md", bytes: 1 }, { name: "图/二.md", bytes: 3 }, { name: "图/过程.html", bytes: 10 }]);
+  expect(space.read("图/过程.html")).toBe("<p>一</p>");
+  expect(fs.readFileSync(path.join(space.folder, "图", "过程.html"), "utf8")).toBe("<p>一</p>");
+  expect(workspaces.of("book-2").list()).toEqual([]);
+});
+
+test("an earlier version stays after the file is written again", () => {
+  const { space, workspaces } = setup();
+  const first = space.write("a.html", "旧");
+  const second = space.write("a.html", "新");
+  expect(first.version).not.toBe(second.version);
+  expect(workspaces.version(first.version)?.toString()).toBe("旧");
+  expect(space.freeze("a.html")).toEqual(second);
+  expect(space.freeze("none.html")).toBeNull();
+  expect(workspaces.version("0".repeat(64))).toBeNull();
+  expect(workspaces.version("../../wl.db")).toBeNull();
+});
+
+test("a link that leads out of the workspace is not followed", () => {
+  const { dir, space } = setup();
+  const secret = writeFile(dir, "secret.txt", "秘密");
+  fs.mkdirSync(space.folder, { recursive: true });
+  fs.symlinkSync(dir, path.join(space.folder, "out"), "junction");
+  expect(() => space.read("out/secret.txt")).toThrow(code("outside_workspace"));
+  expect(() => space.write("out/secret.txt", "x")).toThrow(code("outside_workspace"));
+  expect(() => space.write("out/new/a.txt", "x")).toThrow(code("outside_workspace"));
+  if (process.platform !== "win32") {   // Windows lets only administrators link to a file
+    fs.symlinkSync(secret, path.join(space.folder, "file.txt"));
+    expect(() => space.write("file.txt", "x")).toThrow(code("outside_workspace"));
+    expect(space.freeze("file.txt")).toBeNull();
+  }
+  expect(space.list()).toEqual([]);
+  expect(fs.readFileSync(secret, "utf8")).toBe("秘密");
+});
+
+test("what cannot be read or written says why", () => {
+  const { space } = setup();
+  expect(() => space.read("none.md")).toThrow(code("workspace_file_missing"));
+  expect(() => space.write("big.txt", "x".repeat(2 * 1024 * 1024 + 1))).toThrow(code("file_too_large"));
+  space.write("folder/a.md", "a");
+  expect(() => space.write("folder", "x")).toThrow(code("outside_workspace"));
+  expect(() => space.read("folder")).toThrow(code("workspace_file_missing"));
+  expect(() => space.write("folder/a.md/b.md", "x")).toThrow(code("outside_workspace"));
+  fs.writeFileSync(path.join(space.folder, "p.png"), Buffer.from([0x89, 0x50, 0xff, 0]));
+  expect(() => space.read("p.png")).toThrow(code("file_not_text"));
+  expect(space.freeze("p.png")).toMatchObject({ name: "p.png" });
+});

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { routePath } from "hono/route";
+import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
@@ -11,6 +12,7 @@ import type { StudyService } from "../study/service.ts";
 import type { ModelClient } from "../tutor/model.ts";
 import { authRoutes } from "./auth.ts";
 import { bookRoutes } from "./books.ts";
+import { fileRoutes } from "./files.ts";
 import { errorResponse } from "./respond.ts";
 import { threadRoutes } from "./threads.ts";
 
@@ -24,7 +26,7 @@ const CONTENT_POLICY = [
   "font-src 'self' data:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
 
-export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; study: StudyService; log: Log; webDir: string };
+export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; study: StudyService; files: Pick<Workspaces, "version">; log: Log; webDir: string };
 
 export function createApp(deps: Deps): Hono {
   const app = new Hono();
@@ -36,13 +38,15 @@ export function createApp(deps: Deps): Hono {
       throw new WlError("logic", "forbidden", `只接受本机页面的请求。请在浏览器打开 http://${HOST}`);
     }
     await next();
-    c.header("content-security-policy", CONTENT_POLICY);
+    // A file written by the AI brings a stricter policy of its own.
+    if (!c.res.headers.has("content-security-policy")) c.header("content-security-policy", CONTENT_POLICY);
     c.header("x-content-type-options", "nosniff");
   });
 
   app.route("/api", bookRoutes(deps));
   app.route("/api", authRoutes(deps));
   app.route("/api", threadRoutes(deps));
+  app.route("/api", fileRoutes(deps));
   app.all("/api/*", () => { throw new WlError("data", "not_found", "没有这个接口。"); });
   // Fonts, character maps and decoders PDF.js fetches while drawing; a scanned book cannot be shown without the decoders.
   for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) {

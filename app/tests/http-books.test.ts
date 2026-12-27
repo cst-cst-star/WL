@@ -26,7 +26,7 @@ function setup() {
   const webDir = path.join(dir, "dist");
   fs.mkdirSync(webDir);
   writeFile(webDir, "index.html", "<title>WL</title>");
-  const app = createApp({ library, queue, models: {} as ModelClient, study: {} as StudyService, log, webDir });
+  const app = createApp({ library, queue, models: {} as ModelClient, study: {} as StudyService, files: { version: () => null }, log, webDir });
   const pdf = writeFile(dir, "书 a.pdf", makePdf([{ lines: ["x"] }, { lines: ["y"] }], [{ title: "一", page: 1 }]));
   const get = (url: string, headers = {}) => app.request(url, { headers: { ...HOST, ...headers } });
   const send = (method: string, url: string, body?: unknown) =>
