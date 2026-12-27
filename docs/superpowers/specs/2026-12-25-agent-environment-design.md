@@ -301,3 +301,10 @@ AI 自己决定用不用工具、用哪个、用几次。
 ### R-56 · 对话只在所有者往上翻时停止跟随末尾
 - **Why:** 真浏览器检查发现，图片撑高内容后，浏览器才报告上一次滚动；原来只看离末尾多远，会把它误当成往上翻，从此不再跟随。现在离末尾超过 80 像素、而且位置比上次更靠上，才停止跟随；回到末尾附近就恢复。计划只写了图片加载后滚到末尾。
 - **Cost if wrong:** 低，只影响滚动。
+
+### D-003 · implement · T0 · codex · escalate
+- **Question:** May WL rely on Mermaid 13's own fixed protection instead of the 'htmlLabels: false' and extended 'secure' list the approved B2 plan names?
+- **Options:** A — Keep the implementation: securityLevel strict, no htmlLabels and no secure list; the result is only ever shown as an <img>; B — Follow the plan's text by passing both settings anyway, with a type assertion
+- **Recommendation:** A · **Claude tier:** T0
+- **Request:** {"stage":"implement","kind":"design","question":"May WL rely on Mermaid 13's own fixed protection instead of the 'htmlLabels: false' and extended 'secure' list the approved B2 plan names?","options":[{"id":"A","summary":"Keep the implementation: securityLevel strict, no htmlLabels and no secure list; the result is only ever shown as an <img>","pros":["Uses only settings that the types of Mermaid 13.0.0 know","In a real browser a diagram with securityLevel loose, themeCSS with an outside address, onerror and a javascript: link made no outside request and ran no script","The <img> and WL's content policy still hold if Mermaid's protection fails"],"cons":["Differs from the text of the approved plan","A later Mermaid version could bring such settings back, so the browser check has to be repeated on an upgrade"]},{"id":"B","summary":"Follow the plan's text by passing both settings anyway, with a type assertion","pros":["Matches the plan literally","Would apply again if a later version honours them"],"cons":["Settings outside the typed options suggest a protection that is not known to exist","Needs a cast around the type check"]}],"recommendation":"A","claude_tier":"T0","touched_paths":["app/web/diagram.ts"],"context":"Review finding F-1 on R-54. The plan's settings were taken from Mermaid 12."}
+- **Reasons:** claude tier T0
