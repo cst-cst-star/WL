@@ -1,29 +1,32 @@
-import type { Block, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread, Usage } from "../../shared/contracts.ts";
+import { filesIn } from "../../shared/files.ts";
+import type { Block, FileRef, Message, NewSide, Question, SelectionInput, SideSummary, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
-import { dropHalfCitation, resolveCitations, splitUnfinished } from "../tutor/citations.ts";
-import { buildContext, type ContextInput, type PastTurn } from "../tutor/context.ts";
-import type { ModelClient } from "../tutor/model.ts";
+import { splitUnfinished, stripMarkers } from "../tutor/markers.ts";
+import type { ModelClient, ModelRequest } from "../tutor/model.ts";
+import { buildTurns, type PastTurn } from "../tutor/request.ts";
+import { toolbox } from "../tutor/tools.ts";
 import type { StudyStore } from "./store.ts";
 
 const MAX_ANSWERS = 3;
-const BUDGET_CHARS = 60_000;
-const MAIN_TAIL_ROUNDS = 3;
 
 type Listener = (event: StudyEvent) => void;
 type Deps = {
   store: StudyStore; library: LibraryStore; models: Pick<ModelClient, "stream">; log: Log; saveEveryMs?: number;
+  workspaces: Pick<Workspaces, "of">;
   blocks: (bookId: string, first: number, last: number) => Block[];
 };
-type Words = Pick<Message, "text" | "citations" | "steps" | "sources" | "files" | "usage">;
-type Ending = Words & Pick<Message, "status" | "error">;
+/** What an answer holds so far. */
+type Work = Pick<Message, "text" | "citations" | "steps" | "sources" | "files" | "usage">;
+type Ending = Work & Pick<Message, "status" | "error">;
 /**
  * An answer being written. `now` runs ahead of the database by at most one saving interval. `before` is what an earlier
  * attempt had written: it is kept until this one has more, so trying again never loses anything.
  */
-type Running = { thread: Thread; messageId: string; now: Words; before: Words; abort: AbortController; unsaved: WlError | null; ended: Promise<void> };
-const NOTHING: Words = { text: "", citations: [], steps: [], sources: [], files: [], usage: null };
+type Running = { thread: Thread; messageId: string; now: Work; before: Work; rounds: number; abort: AbortController; unsaved: WlError | null; ended: Promise<void> };
+const NOTHING: Work = { text: "", citations: [], steps: [], sources: [], files: [], usage: null };
 
 /**
  * Runs conversations. An answer belongs to its thread, not to the page that asked for it: it goes on when nobody listens.
@@ -134,8 +137,8 @@ export class StudyService {
     return { ...message, status: "interrupted", error: { code: "stream_interrupted", message: "WL 关闭时回答还没有完成。", retryable: true } };
   }
 
-  #start(thread: Thread, messageId: string, before: Words): void {
-    const running: Running = { thread, messageId, now: NOTHING, before, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
+  #start(thread: Thread, messageId: string, before: Work): void {
+    const running: Running = { thread, messageId, now: NOTHING, before, rounds: 0, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
     this.#running.set(thread.id, running);
     this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
     running.ended = this.#answer(running);
@@ -145,12 +148,11 @@ export class StudyService {
     const { thread } = running;
     const began = performance.now();
     let first: number | null = null;
-    let usage: Usage | null = null;
     let failure: unknown = null;
     try {
       await this.#turn(running.abort.signal);
       try {
-        usage = await this.#write(running, () => { first ??= Math.round(performance.now() - began); });
+        await this.#write(running, () => { first ??= Math.round(performance.now() - began); });
       } finally {
         this.#release();
       }
@@ -163,65 +165,101 @@ export class StudyService {
     const ending = this.#finish(running, { ...words, error, status: !error ? "done" : words.text || error.code === "stopped" ? "interrupted" : "failed" });
     this.#deps.log("answer", {
       kind: thread.kind, outcome: ending.status, code: ending.error?.code ?? null, ms: Math.round(performance.now() - began), first_ms: first,
-      input: usage?.input ?? null, cached: usage?.cached ?? null, output: usage?.output ?? null,
+      input: running.now.usage?.input ?? null, cached: running.now.usage?.cached ?? null, output: running.now.usage?.output ?? null,
+      rounds: running.rounds, tools: running.now.steps.filter((step) => step.kind !== "web").length,
     });
   }
 
-  /** Asks the model and passes its words on as they come. Returns when the answer is complete. */
-  async #write(running: Running, onWords: () => void): Promise<Usage> {
-    const { request, refs } = buildContext(this.#contextOf(running));
+  /** Lets the model work and passes on what it says and does as it comes. Returns when the answer is complete. */
+  async #write(running: Running, onWords: () => void): Promise<void> {
+    const { thread, messageId, abort } = running;
     let raw = "";
+    let roundOver = false;
     let timer: NodeJS.Timeout | null = null;
-    // Settled text only ever grows, so what was sent stays right and only the rest has to be sent.
-    const show = (settled: string) => {
-      const now = resolveCitations(settled, refs);
-      const added = now.text.slice(running.now.text.length);
-      running.now = { ...NOTHING, ...now };
-      if (!added) return;
-      this.#publish(running.thread.id, { type: "delta", messageId: running.messageId, text: added });
+    const change = (part: Partial<Work>) => {
+      running.now = { ...running.now, ...part };
       timer ??= setTimeout(() => { timer = null; this.#save(running); }, this.#deps.saveEveryMs ?? 500);
     };
+    // Settled text only ever grows, so what was sent stays right and only the rest has to be sent.
+    const say = (settled: string) => {
+      const text = stripMarkers(settled);
+      const added = text.slice(running.now.text.length);
+      if (!added) return;
+      change({ text });
+      this.#publish(thread.id, { type: "delta", messageId, text: added });
+    };
+    const report = (part: Partial<Work>) => {
+      change(part);
+      this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
+    };
+    const request = this.#requestOf(running, {
+      step: (step) => report({ steps: [...running.now.steps, step] }),
+      file: (file) => report({ files: withFile(running.now.files, file) }),
+    });
     try {
-      for await (const event of this.#deps.models.stream({ ...request, tools: [], webSearch: false, signal: running.abort.signal })) {
-        if (event.type === "done") {
-          show(raw);
-          return event.usage;
+      for await (const event of this.#deps.models.stream({ ...request, signal: abort.signal })) {
+        if (event.type === "delta") {
+          onWords();
+          if (roundOver && raw) raw += "\n\n";
+          roundOver = false;
+          raw += event.text;
+          say(splitUnfinished(raw)[0]);
+        } else if (event.type === "search") report({ steps: [...running.now.steps, { kind: "web", query: event.query, url: event.url, failed: false }] });
+        else if (event.type === "source") {
+          if (!running.now.sources.some(({ url }) => url === event.source.url)) report({ sources: [...running.now.sources, event.source] });
+        } else if (event.type === "round") {
+          roundOver = true;
+          running.rounds += 1;
+          change({ usage: event.usage });
         }
-        if (event.type !== "delta") continue;
-        onWords();
-        raw += event.text;
-        show(splitUnfinished(raw)[0]);
       }
-      throw new WlError("network", "stream_interrupted", "回答到一半断开了，请重试。", { retryable: true });
-    } catch (error) {
-      show(dropHalfCitation(raw));
-      throw error;
     } finally {
+      say(raw);
       if (timer) clearTimeout(timer);
+      this.#keepFiles(running);
     }
   }
 
-  #contextOf({ thread, messageId }: Running): ContextInput {
-    const { store, library } = this.#deps;
+  /** Files the answer points to are kept as they are now, so that writing them again does not change an old answer. */
+  #keepFiles(running: Running): void {
+    const { bookId } = this.#deps.library.getSection(running.thread.sectionId);
+    const workspace = this.#deps.workspaces.of(bookId);
+    for (const name of filesIn(running.now.text)) {
+      const file = running.now.files.some((known) => known.name === name) ? null : workspace.freeze(name);
+      if (file) running.now = { ...running.now, files: withFile(running.now.files, file) };
+    }
+  }
+
+  /** Everything the model gets for one answer. A side question gets neither the setting nor a way to other conversations. */
+  #requestOf({ thread, messageId }: Running, reports: Parameters<typeof toolbox>[1]): Omit<ModelRequest, "signal"> {
+    const { store, library, workspaces } = this.#deps;
     const section = library.getSection(thread.sectionId);
+    const { bookId } = section;
     const all = store.messages(thread.id);
     const at = all.findIndex((message) => message.id === messageId) - 1;
     const question = all[at];
     if (!question) throw new Error("an answer without a question");
-    const before = all.slice(0, at);
-    const origin = thread.origin;
+    const setting = store.setting(bookId);
+    const main = thread.kind === "main";
+
+    const { origin } = thread;
     // Only the picture picked last is sent, so only that one is read.
-    const pictured = [question, ...before.toReversed()].find((message) => message.selection)?.selection ?? (origin && "selection" in origin ? origin.selection : null);
-    const picked = (selection: Message["selection"]) => selection && store.picked(selection.id, selection.id === pictured?.id);
-    const past = (messages: Message[]): PastTurn[] => messages.filter((message) => message.text.trim() && message.status !== "streaming")
-      .map((message) => ({ role: message.role, text: message.text, picked: picked(message.selection), pages: message.citations.map(({ page }) => page) }));
-    const main = thread.kind === "side" ? store.mainThread(section.id) : null;
-    const start = origin && "selection" in origin ? picked(origin.selection) : null;
+    const pictured = all.slice(0, at + 1).findLast((message) => message.selection)?.selection ?? (origin && "selection" in origin ? origin.selection : null);
+    const picked = (selection: NonNullable<Message["selection"]>) => store.picked(selection.id, selection.id === pictured?.id);
+    const past = ({ role, text, selection }: Message): PastTurn => ({ role, text, picked: selection && picked(selection) });
+    const tools = toolbox({
+      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id) },
+      blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
+      ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
+        title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.text.trim()),
+      })).filter(({ messages }) => messages.length) } : {}),
+    }, reports);
     return {
-      kind: thread.kind, title: section.title, blocks: this.#deps.blocks(section.bookId, section.startPage, section.endPage),
-      origin: start ? { picked: start } : origin && "quote" in origin ? { quote: origin.quote } : null,
-      history: past(before), question: { text: question.text, picked: picked(question.selection) },
-      mainTail: main ? past(lastRounds(store.messages(main.id))) : [], budgetChars: BUDGET_CHARS,
+      system: main ? setting.text : "", webSearch: setting.webSearch, tools,
+      turns: buildTurns({
+        origin: !origin ? null : "selection" in origin ? { picked: picked(origin.selection) } : { quote: origin.quote },
+        history: all.slice(0, at).filter((message) => message.text.trim() && message.status !== "streaming").map(past), question: past(question),
+      }),
     };
   }
 
@@ -281,10 +319,6 @@ export class StudyService {
 }
 
 const stopped = () => new WlError("logic", "stopped", "已停止。");
-const longer = ({ now, before }: Running): Words => now.text.length >= before.text.length ? now : before;
+const longer = ({ now, before }: Running): Work => now.text.length >= before.text.length ? now : before;
 
-/** The latest questions that have an answer, each with it. */
-const lastRounds = (messages: Message[]): Message[] => messages.flatMap((answer, i) => {
-  const question = messages[i - 1];
-  return question && answer.role === "assistant" && answer.status !== "streaming" && answer.text.trim() ? [[question, answer]] : [];
-}).slice(-MAIN_TAIL_ROUNDS).flat();
+const withFile = (files: FileRef[], file: FileRef): FileRef[] => [...files.filter(({ name }) => name !== file.name), file];

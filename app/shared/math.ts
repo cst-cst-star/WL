@@ -5,15 +5,11 @@ const FENCE = /(?:^|(?<=\n))[ \t]*(?<fence>`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[
 const CODE = /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/;
 const DISPLAY = /(?<lead>[ \t]*)(?<!\\)(?:\\\[(?<display>[\s\S]+?)(?<!\\)\\\]|\$\$(?<dollars>[\s\S]+?)(?<!\\)\$\$)[ \t]*/;
 const INLINE = /(?<!\\)\\\((?<inline>[\s\S]+?)(?<!\\)\\\)/;
-export const either = (...patterns: RegExp[]) => new RegExp(patterns.map((pattern) => pattern.source).join("|"), "g");
+const either = (...patterns: RegExp[]) => new RegExp(patterns.map((pattern) => pattern.source).join("|"), "g");
 
 const MATH = either(FENCE, CODE, DISPLAY, INLINE);
 const FORMULA = either(FENCE, CODE, /\$\$(?<display>[\s\S]+?)\$\$/, /(?<![\\$])\$(?<inline>[^$\n]+?)(?<!\\)\$/);
 const BOLD = either(FENCE, CODE, /\*\*(?<open>[“‘（《【]*)(?<words>[^*\n]+?)(?<close>[：，。；、！？”’）》】]*)\*\*/);
-
-/** Code and formulas in any notation: text whose characters mean themselves. A fence that is still open reaches to the end. */
-export const VERBATIM = either(FENCE, CODE, /(?<!\\)\\\[(?:(?!\n[ \t]*\n)[\s\S])+?(?<!\\)\\\]/, /(?<!\\)\\\((?:(?!\n[ \t]*\n)[\s\S])+?(?<!\\)\\\)/,
-  /(?<!\\)\$\$(?:(?!\n[ \t]*\n)[\s\S])+?\$\$/, /(?<![\\$])\$[^$\n]+?(?<!\\)\$/);
 
 type Groups = Record<string, string | undefined>;
 

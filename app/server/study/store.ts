@@ -6,7 +6,7 @@ import { z } from "zod";
 import { BookSetting, Message, SelectionInfo, Thread, type SelectionInput } from "../../shared/contracts.ts";
 import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
-import type { Picked } from "../tutor/context.ts";
+import type { Picked } from "../tutor/request.ts";
 
 const SELECTION = "s.id AS sId, s.page AS sPage, s.text AS sText, s.has_image AS sHasImage";
 const THREADS = `SELECT t.id, t.section_id AS sectionId, t.kind, t.message_id AS messageId, t.quote, ${SELECTION}
@@ -14,7 +14,7 @@ const THREADS = `SELECT t.id, t.section_id AS sectionId, t.kind, t.message_id AS
 const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, m.steps, m.sources, m.files, m.usage, ${SELECTION}
   FROM messages m LEFT JOIN selections s ON s.id = m.selection_id`;
 const PNG_URL = "data:image/png;base64,";
-const PickedRow = z.object({ page: z.number(), text: z.string(), blockIds: z.string(), hasImage: z.number() });
+const PickedRow = z.object({ page: z.number(), text: z.string(), hasImage: z.number() });
 
 type Row = Record<string, unknown>;
 type Ending = Pick<Message, "text" | "status" | "error" | "citations" | "steps" | "sources" | "files" | "usage">;
@@ -119,9 +119,9 @@ export class StudyStore {
   }
 
   picked(selectionId: string, withImage: boolean): Picked {
-    const { page, text, blockIds, hasImage } = this.#selection(selectionId);
+    const { page, text, hasImage } = this.#selection(selectionId);
     const image = withImage && hasImage ? PNG_URL + this.image(selectionId).toString("base64") : null;
-    return { page, text, blockIds: z.array(z.string()).parse(JSON.parse(blockIds)), image };
+    return { page, text, image };
   }
 
   image(selectionId: string): Buffer {
@@ -136,7 +136,7 @@ export class StudyStore {
   }
 
   #selection(id: string) {
-    const row = this.#db.prepare("SELECT page, text, block_ids AS blockIds, has_image AS hasImage FROM selections WHERE id = ?").get(id);
+    const row = this.#db.prepare("SELECT page, text, has_image AS hasImage FROM selections WHERE id = ?").get(id);
     if (!row) throw new WlError("data", "selection_missing", "找不到选中的内容，请重新选择。");
     return PickedRow.parse(row);
   }

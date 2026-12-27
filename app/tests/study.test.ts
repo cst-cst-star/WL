@@ -5,46 +5,106 @@ import { PNG, picked, settle, study } from "./fixtures/study.ts";
 
 const NO_WORK = { steps: [], sources: [], files: [], usage: null };
 const ask = (text: string) => ({ text, selection: null, page: null });
+const USED = { input: 10, cached: 4, output: 2 };
 const quota = () => new WlError("resource", "quota_exceeded", "额度用完了。");
 const code = (name: string) => expect.objectContaining({ code: name }) as unknown;
 
-test("a question is answered, its citations become pages, and both are there after a restart", async () => {
-  const { service, section, asked, open, texts } = await study();
+test("a question is answered under the learner's own setting and nothing else, and is there after a restart", async () => {
+  const { service, section, asked, open, store, book } = await study();
   const thread = service.mainThread(section.id);
   expect(service.mainThread(section.id)).toEqual(thread);
-  const ids = service.send(thread.id, { text: "为什么", selection: picked({ text: "间接寻址" }), page: null });
+  const ids = service.send(thread.id, { text: "为什么", selection: picked({ text: "间接寻址" }), page: 2 });
   await settle();
-  expect(texts(0)).toContain("[b2] 第2页的正文");
-  expect(texts(0)).not.toContain("第4页");
-  expect(texts(0)).toContain("间接寻址");
-  asked[0]?.say("因为[b"); asked[0]?.say("2]。"); asked[0]?.done();
+  expect(asked[0]?.request).toMatchObject({ system: "讲完整一些，配上图解、例子和易错点。", webSearch: true });
+  expect(asked[0]?.request.turns).toEqual([{ role: "user", text: '<selection page="1">\n间接寻址\n</selection>\n\n为什么', images: [] }]);
+  asked[0]?.say("因为 cite"); asked[0]?.say("turn0search1。"); asked[0]?.done();
   await settle();
   expect(open().messages(thread.id)).toEqual([
     { id: ids.userMessageId, threadId: thread.id, order: 0, role: "user", text: "为什么", status: "done", error: null, citations: [], ...NO_WORK,
       selection: { id: expect.any(String) as string, page: 1, text: "间接寻址", hasImage: false } },
-    { id: ids.assistantMessageId, threadId: thread.id, order: 1, role: "assistant", text: "因为（p.2）。", status: "done", error: null, citations: [{ ref: "b2", page: 2 }], ...NO_WORK, selection: null },
+    { id: ids.assistantMessageId, threadId: thread.id, order: 1, role: "assistant", text: "因为。", status: "done", error: null, citations: [], ...NO_WORK, usage: USED, selection: null },
   ]);
+  store.saveSetting(book.id, { text: "", webSearch: false });
+  service.send(thread.id, ask("再问"));
+  await settle();
+  expect(asked[1]?.request).toMatchObject({ system: "", webSearch: false });
+  expect(asked[1]?.request.turns.map((turn) => turn.text).slice(1)).toEqual(["因为。", "再问"]);
 });
 
-test("a side question is answered while the main one still is; it sees the main conversation, never the other way round", async () => {
-  const { service, section, asked, texts } = await study();
+test("a side question starts from nothing but what was picked, while the main answer goes on", async () => {
+  const { service, section, asked } = await study();
   const main = service.mainThread(section.id);
   service.send(main.id, ask("主线问题"));
   await settle();
   asked[0]?.say("主线回答"); asked[0]?.done();
   await settle();
-  service.send(main.id, ask("继续"));
-  const side = service.openSide(section.id, { messageId: service.messages(main.id)[1]?.id ?? "", quote: "回答的一部分" });
+  service.send(main.id, ask("主线又问"));
+  const side = service.openSide(section.id, { messageId: service.messages(main.id)[1]?.id ?? "", quote: "一句话" });
   service.send(side.id, ask("侧面的疑问"));
   await settle();
   expect(asked).toHaveLength(3);
-  expect(texts(2)).toMatch(/主线回答[^]*回答的一部分[^]*侧面的疑问/);
+  expect(asked[2]?.request).toMatchObject({ system: "", webSearch: true });
+  expect(asked[2]?.request.turns.map((turn) => turn.text)).toEqual(["<quoted_answer>\n一句话\n</quoted_answer>", "侧面的疑问"]);
+  expect(asked[2]?.request.tools.map((tool) => tool.name)).not.toContain("search_history");
   asked[2]?.say("侧面的回答"); asked[2]?.done(); asked[1]?.done();
   await settle();
   service.send(main.id, ask("再继续"));
   await settle();
-  expect(texts(3)).toContain("主线问题");
-  expect(texts(3)).not.toContain("侧面");
+  expect(JSON.stringify(asked[3]?.request.turns)).not.toContain("侧面");
+  // It can still be looked up, but only on purpose. The question being answered is not part of the past.
+  const past = asked[3]?.use("search_history").text ?? "";
+  expect(past).toMatch(/主线问题[^]*侧面的疑问/);
+  expect(asked[3]?.use("search_history", { words: "侧面的回答" }).text).toContain("[c2]");
+  expect(asked[3]?.use("search_history", { words: "再继续" }).text).toBe("Nothing found.");
+});
+
+test("what the AI did is shown at once and kept with the answer", async () => {
+  const { service, section, asked, open, book, workspaces } = await study();
+  const { id } = service.mainThread(section.id);
+  service.send(id, { text: "讲", selection: null, page: 2 });
+  const events: StudyEvent[] = [];
+  service.subscribe(id, (event) => events.push(event));
+  await settle();
+  asked[0]?.say("我先看书。");
+  await settle();
+  expect(asked[0]?.use("list_contents").text).toContain("looking at page 2");
+  expect(asked[0]?.use("read_pages", { from: 1, to: 2 }).text).toContain("第2页的正文");
+  asked[0]?.use("write_file", { name: "arp.html", content: "<p>旧</p>" });
+  expect(events.at(-1)).toMatchObject({ type: "message", message: { status: "streaming", text: "我先看书。", steps: [{ kind: "contents" }, { kind: "pages", from: 1, to: 2 }, { kind: "write" }] } });
+  asked[0]?.round(5);
+  asked[0]?.send({ type: "search", query: "ARP", url: null });
+  for (const title of ["ARP", "又一次"]) asked[0]?.send({ type: "source", source: { url: "https://example.org/", title } });
+  asked[0]?.say("![图](arp.html)"); asked[0]?.done();
+  await settle();
+  const version = workspaces.of(book.id).freeze("arp.html")?.version;
+  expect(open().messages(id)[1]).toMatchObject({
+    status: "done", text: "我先看书。\n\n![图](arp.html)", usage: USED, sources: [{ url: "https://example.org/", title: "ARP" }], files: [{ name: "arp.html", version }],
+    steps: [{ kind: "contents" }, { kind: "pages" }, { kind: "write", name: "arp.html" }, { kind: "web", query: "ARP" }],
+  });
+});
+
+test("a file an answer refers to stays as it was, also when it was written earlier", async () => {
+  const { service, section, asked, book, workspaces } = await study();
+  const { id } = service.mainThread(section.id);
+  const space = workspaces.of(book.id);
+  const old = space.write("图/a.svg", "<svg/>");
+  service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.say("![一](sandbox:/mnt/data/%E5%9B%BE/a.svg) [二](none.html) [三](https://example.org/a.svg)"); asked[0]?.done();
+  await settle();
+  space.write("图/a.svg", "<svg>新</svg>");
+  expect(service.messages(id)[1]?.files).toEqual([old]);
+});
+
+test("stopping in the middle of the work keeps the words, the steps and what was used", async () => {
+  const { service, section, asked, open } = await study();
+  const { id } = service.mainThread(section.id);
+  service.send(id, ask("讲"));
+  await settle();
+  asked[0]?.use("read_pages", { from: 1, to: 1 }); asked[0]?.round();
+  await settle();
+  await service.stop(id);
+  expect(open().messages(id)[1]).toMatchObject({ status: "interrupted", text: "", steps: [{ kind: "pages", from: 1, to: 1 }], usage: USED });
 });
 
 test("side questions are listed with what they started from; one that was never asked is not", async () => {
@@ -188,12 +248,12 @@ test("whoever listens gets everything first and then only what is added; leaving
   await settle();
   const late: StudyEvent[] = [];
   service.subscribe(id, (event) => late.push(event));
-  asked[0]?.say("丙[b1]"); asked[0]?.done();
+  asked[0]?.say("丙 cite"); asked[0]?.done();
   await settle();
   expect(early.map((event) => event.type)).toEqual(["snapshot", "message", "message", "delta"]);
   expect(late[0]).toMatchObject({ type: "snapshot", messages: [{ text: "讲" }, { text: "甲乙", status: "streaming" }] });
-  expect(late.slice(1)).toMatchObject([{ type: "delta", messageId: assistantMessageId, text: "丙" }, { type: "delta", text: "（p.1）" },
-    { type: "message", message: { status: "done", text: "甲乙丙（p.1）", citations: [{ page: 1 }] } }]);
+  expect(late.slice(1)).toMatchObject([{ type: "delta", messageId: assistantMessageId, text: "丙" }, { type: "delta", text: " cite" },
+    { type: "message", message: { status: "done", text: "甲乙丙 cite" } }]);
 });
 
 test("each answer leaves one line in the log, without any words of the conversation", async () => {
@@ -201,12 +261,13 @@ test("each answer leaves one line in the log, without any words of the conversat
   const { id } = service.mainThread(section.id);
   service.send(id, ask("机密问题"));
   await settle();
-  asked[0]?.say("机密回答"); asked[0]?.done();
+  asked[0]?.say("机密回答"); asked[0]?.use("search_book", { words: "机密词" }); asked[0]?.use("write_file", { name: "机密名.md", content: "x" }); asked[0]?.done();
   await settle();
   expect(logged).toHaveLength(1);
   expect(JSON.parse(logged[0] ?? "")).toEqual({
-    event: "answer", kind: "main", outcome: "done", code: null, ms: expect.any(Number) as number, first_ms: expect.any(Number) as number, input: 10, cached: 4, output: 2,
+    event: "answer", kind: "main", outcome: "done", code: null, ms: expect.any(Number) as number, first_ms: expect.any(Number) as number, input: 10, cached: 4, output: 2, rounds: 1, tools: 2,
   });
+  expect(logged[0]).not.toContain("机密");
 });
 
 test("things that do not belong together are refused", async () => {
@@ -248,9 +309,9 @@ test("trying again never leaves less than there was", async () => {
   const { assistantMessageId } = service.send(id, ask("讲"));
   const broken = () => new WlError("network", "offline", "连不上。", { retryable: true });
   await settle();
-  asked[0]?.say("很长的前半段[b1]。"); asked[0]?.fail(broken());
+  asked[0]?.say("很长的前半段。"); asked[0]?.fail(broken());
   await settle();
-  const before = { status: "interrupted", text: "很长的前半段（p.1）。", citations: [{ ref: "b1", page: 1 }] };
+  const before = { status: "interrupted", text: "很长的前半段。" };
   service.retry(assistantMessageId);
   expect(service.messages(id)[1]).toMatchObject({ status: "streaming", text: "" });
   expect(open().messages(id)[1]).toMatchObject(before);   // WL ends here
@@ -265,36 +326,7 @@ test("trying again never leaves less than there was", async () => {
   await settle();
   asked[2]?.say("完整"); asked[2]?.done();
   await settle();
-  expect(open().messages(id)[1]).toMatchObject({ status: "done", text: "完整", citations: [] });
-});
-
-test("a citation that had arrived when the answer broke off is kept, half of one is not", async () => {
-  const { service, section, asked } = await study();
-  const side = () => service.openSide(section.id, { selection: picked() }).id;
-  const [whole, half] = [side(), side()];
-  for (const id of [whole, half]) service.send(id, ask("问"));
-  await settle();
-  const cut = () => new WlError("network", "stream_interrupted", "断开了。", { retryable: true });
-  asked[0]?.say("结论[b2]"); asked[0]?.fail(cut());
-  asked[1]?.say("结论[b1][b"); asked[1]?.fail(cut());
-  await settle();
-  expect(service.messages(whole)[1]).toMatchObject({ text: "结论（p.2）", citations: [{ ref: "b2", page: 2 }] });
-  expect(service.messages(half)[1]).toMatchObject({ text: "结论（p.1）" });
-});
-
-test("a side question sees the last three complete rounds, whatever the main conversation is doing", async () => {
-  const { service, section, asked, texts } = await study();
-  const main = service.mainThread(section.id);
-  for (let i = 0; i < 4; i++) {
-    service.send(main.id, ask(`主问${i}`));
-    await settle();
-    asked[i]?.say(`主答${i}`); asked[i]?.done();
-    await settle();
-  }
-  service.send(main.id, ask("主问4"));
-  service.send(service.openSide(section.id, { selection: picked() }).id, ask("侧"));
-  await settle();
-  expect(texts(5).match(/主[问答]\d/g)).toEqual(["主问1", "主答1", "主问2", "主答2", "主问3", "主答3"]);
+  expect(open().messages(id)[1]).toMatchObject({ status: "done", text: "完整" });
 });
 
 test("an answer that could not be stored is logged as such", async () => {

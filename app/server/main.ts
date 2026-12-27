@@ -28,11 +28,12 @@ function main(): void {
   const library = new LibraryStore(db);
   const mineru = mineruParser({ command: config.mineruCommand, workDir: path.join(config.dataDir, "tmp") });
   const queue = new ParseQueue({ db, library, parser: pageParser(mineru, (book) => library.bookFile(book.id)), log: consoleLog });
+  const workspaces = new Workspaces(path.join(config.dataDir, "workspaces"), path.join(config.dataDir, "file-versions"));
   const study = new StudyService({
+    workspaces,
     store: new StudyStore(db, path.join(config.dataDir, "selections")), library, models, log: consoleLog,
     blocks: (bookId, first, last) => queue.blocks(bookId, first, last),
   });
-  const workspaces = new Workspaces(path.join(config.dataDir, "workspaces"), path.join(config.dataDir, "file-versions"));
   const app = createApp({ library, queue, models, study, files: workspaces, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {
