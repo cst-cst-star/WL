@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
+import type { Book, ParseProgress, Section, StudyEvent } from "../shared/contracts.ts";
 import { ApiFailure, type Api } from "../web/api.ts";
 import type { PdfSource } from "../web/pdf.ts";
 import { Workspace } from "../web/Workspace.tsx";
@@ -19,7 +19,10 @@ function setup(change: Partial<ParseProgress> = {}, replace: Partial<Api> = {}) 
   const progress: ParseProgress = { done: 3, failed: 0, total: 3, running: false, problem: null, failure: null, pages: ["done", "done", "done"], ...change };
   const calls = { openSection: vi.fn(() => Promise.resolve(undefined)), resume: vi.fn(() => Promise.resolve(undefined)) };
   const api = {
-    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]), ...replace,
+    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]),
+    threads: () => Promise.resolve({ main: { id: "t", sectionId: "s", kind: "main", origin: null } }),
+    events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [] }))); return () => {}; },
+    ...replace,
   } as unknown as Api;
   render(<Workspace api={api} book={BOOK} onLeave={() => {}} />);
   return calls;
@@ -105,4 +108,67 @@ test("when WL stays unreachable, progress stops asking and offers to connect aga
   fireEvent.click(screen.getByRole("button", { name: "重新连接" }));
   expect(progress).toHaveBeenCalledTimes(asked + 1);
   vi.useRealTimers();
+});
+
+test("a half-typed question is still there after looking at the contents", async () => {
+  setup();
+  fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));
+  fireEvent.change(await screen.findByLabelText("你的问题"), { target: { value: "为什么要" } });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  await screen.findByRole("navigation", { name: "目录" });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>("你的问题").value).toBe("为什么要");
+});
+
+test("the setting of the book opens over the conversation and goes away once saved", async () => {
+  const saveSetting = vi.fn(() => Promise.resolve(undefined));
+  setup({}, { saveSetting, setting: () => Promise.resolve({ text: "多举例", webSearch: true, folder: "/w" }), auth: () => Promise.reject(new ApiFailure("offline", "", true)) });
+  fireEvent.click(await screen.findByRole("button", { name: "设定" }));
+  await screen.findByDisplayValue("多举例");
+  fireEvent.click(screen.getByRole("button", { name: "保存设定" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "保存设定" })).toBeNull());
+  expect(saveSetting).toHaveBeenCalledWith("b", { text: "多举例", webSearch: true });
+});
+
+test("a setting that is not saved yet stays when the panel is closed for a moment", async () => {
+  setup({}, { setting: () => Promise.resolve({ text: "多举例", webSearch: true, folder: "/w" }), auth: () => Promise.reject(new ApiFailure("offline", "", true)) });
+  const button = await screen.findByRole("button", { name: "设定" });
+  fireEvent.click(button);
+  fireEvent.change(await screen.findByDisplayValue("多举例"), { target: { value: "写到一半" } });
+  fireEvent.click(button);
+  expect(screen.queryByRole("button", { name: "保存设定" })).toBeNull();
+  fireEvent.click(button);
+  expect(screen.getByDisplayValue("写到一半")).toBeTruthy();
+});
+
+test("a setting nobody has edited is read again each time the panel opens", async () => {
+  const setting = vi.fn().mockResolvedValueOnce({ text: "旧", webSearch: true, folder: "/w" }).mockResolvedValue({ text: "新", webSearch: false, folder: "/w" });
+  setup({}, { setting, saveSetting: () => Promise.resolve(undefined), auth: () => Promise.reject(new ApiFailure("offline", "", true)) });
+  const button = await screen.findByRole("button", { name: "设定" });
+  fireEvent.click(button);
+  await screen.findByDisplayValue("旧");
+  fireEvent.click(button);
+  fireEvent.click(button);
+  fireEvent.change(await screen.findByDisplayValue("新"), { target: { value: "改过" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存设定" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "保存设定" })).toBeNull());
+  fireEvent.click(button);
+  await screen.findByDisplayValue("新");
+  expect(setting).toHaveBeenCalledTimes(3);
+});
+
+test("words marked in an answer do not come along to another section", async () => {
+  const other = { ...SECTION, id: "s2", title: "4.3 指令", order: 1 };
+  const answer = { id: "m", threadId: "t", order: 0, role: "assistant", text: "间接寻址", status: "done", error: null, selection: null, quote: null, citations: [], steps: [], sources: [], files: [], usage: null, createdAt: "" };
+  setup({}, { sections: () => Promise.resolve([SECTION, other]),
+    events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [answer] } as unknown as StudyEvent))); return () => {}; } });
+  fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));
+  const words = await screen.findByText("间接寻址");
+  getSelection()?.selectAllChildren(words);
+  fireEvent.mouseUp(words);
+  await screen.findByRole("button", { name: "取消选中" });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  fireEvent.click(await screen.findByRole("button", { name: /4\.3 指令/ }));
+  await screen.findByRole("heading", { name: "4.3 指令" });
+  expect(screen.queryByRole("button", { name: "取消选中" })).toBeNull();
 });

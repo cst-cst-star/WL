@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
 import { mineruParser } from "./adapters/mineru.ts";
+import { piClient } from "./adapters/pi.ts";
+import { Workspaces } from "./adapters/workspace.ts";
 import { loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import { WlError } from "./errors.ts";
@@ -11,6 +13,8 @@ import { LibraryStore } from "./library/store.ts";
 import { consoleLog } from "./log.ts";
 import { pageParser } from "./parsing/page-parser.ts";
 import { ParseQueue } from "./parsing/queue.ts";
+import { StudyService } from "./study/service.ts";
+import { StudyStore } from "./study/store.ts";
 
 const webDir = fileURLToPath(new URL("../dist", import.meta.url));
 
@@ -19,11 +23,18 @@ function main(): void {
   if (!fs.existsSync(path.join(webDir, "index.html"))) {
     throw new WlError("resource", "web_missing", "界面还没有构建，请用 npm start 启动。");
   }
+  const models = piClient({ accountFile: path.join(config.dataDir, "account.json"), provider: config.provider, model: config.model, log: consoleLog });
   const db = openDb(path.join(config.dataDir, "wl.db"));
   const library = new LibraryStore(db);
   const mineru = mineruParser({ command: config.mineruCommand, workDir: path.join(config.dataDir, "tmp") });
   const queue = new ParseQueue({ db, library, parser: pageParser(mineru, (book) => library.bookFile(book.id)), log: consoleLog });
-  const app = createApp({ library, queue, log: consoleLog, webDir });
+  const workspaces = new Workspaces(path.join(config.dataDir, "workspaces"), path.join(config.dataDir, "file-versions"));
+  const study = new StudyService({
+    workspaces,
+    store: new StudyStore(db, path.join(config.dataDir, "selections")), library, models, log: consoleLog,
+    blocks: (bookId, first, last) => queue.blocks(bookId, first, last),
+  });
+  const app = createApp({ library, queue, models, study, files: workspaces, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {
     queue.start();   // only now: a second WL that could not take the port must not touch the first one's pages
@@ -40,7 +51,7 @@ function main(): void {
     closing = true;
     server.close();
     if ("closeAllConnections" in server) server.closeAllConnections();
-    await queue.stop();
+    await Promise.all([queue.stop(), study.stopAll()]);
     db.close();
     process.exit(0);
   };

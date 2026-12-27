@@ -1,0 +1,72 @@
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, onTestFinished, test } from "vitest";
+import { MIGRATIONS, openDb } from "../server/db.ts";
+import { StudyStore } from "../server/study/store.ts";
+import { tempDir } from "./fixtures/temp.ts";
+
+const PRESET = "讲完整一些，配上图解、例子和易错点。";
+
+/** A database as version 5 of WL left it: a question about page 2, its answer, and a side question about the answer. */
+function olderDatabase(): string {
+  const file = path.join(tempDir(), "wl.db");
+  const db = new DatabaseSync(file);
+  for (const sql of MIGRATIONS.slice(0, 5)) db.exec(sql);
+  db.exec(`PRAGMA user_version = 5;
+    INSERT INTO books (id, title, path, sha256, page_count, kind, added_at) VALUES ('b', '网络', '/b.pdf', 'x', 9, 'text', '2026'), ('b2', '组成', '/c.pdf', 'y', 9, 'text', '2026');
+    INSERT INTO sections VALUES ('s', 'b', '第一节', 1, 0, 1, 3, 'outline'), ('s2', 'b', '第二节', 1, 1, 4, 9, 'outline'), ('other', 'b2', '别的书', 1, 0, 1, 9, 'outline');
+    INSERT INTO threads (id, section_id, kind, ord) VALUES ('main', 's', 'main', 0);
+    INSERT INTO messages (id, thread_id, ord, role, text, status, citations) VALUES
+      ('q', 'main', 0, 'user', '什么是 ARP？', 'done', '[]'), ('a', 'main', 1, 'assistant', '地址解析协议（p.2）。', 'done', '[{"ref":"b1","page":2}]');
+    INSERT INTO threads (id, section_id, kind, ord, message_id, quote) VALUES ('side', 's', 'side', 1, 'a', '地址解析');
+    INSERT INTO messages (id, thread_id, ord, role, text, status) VALUES ('sq', 'side', 0, 'user', '解析什么？', 'done');`);
+  db.close();
+  return file;
+}
+
+function open(file = olderDatabase()) {
+  const db = openDb(file);
+  onTestFinished(() => db.close());
+  return new StudyStore(db, path.join(path.dirname(file), "selections"));
+}
+
+test("an older database keeps its conversations and gains the setting", () => {
+  const store = open();
+  expect(store.messages("main")).toMatchObject([
+    { text: "什么是 ARP？", quote: null, steps: [], sources: [], files: [], usage: null },
+    { text: "地址解析协议（p.2）。", status: "done", citations: [{ ref: "b1", page: 2 }], steps: [], usage: null },
+  ]);
+  expect(store.thread("side").origin).toEqual({ messageId: "a", quote: "地址解析" });
+  expect(store.setting("b")).toEqual({ text: PRESET, webSearch: true });
+});
+
+test("an emptied setting stays empty, and belongs to one book", () => {
+  const store = open();
+  store.saveSetting("b", { text: "", webSearch: false });
+  expect(store.setting("b")).toEqual({ text: "", webSearch: false });
+  expect(store.setting("b2")).toEqual({ text: PRESET, webSearch: true });
+  expect(() => store.setting("none")).toThrow(expect.objectContaining({ code: "book_missing" }));
+});
+
+test("steps, sources, files and usage come back as they were stored, and so does the page in view", () => {
+  const store = open();
+  const { userMessageId, assistantMessageId } = store.addQuestion("main", "再讲讲", null, null, 7);
+  const ending = {
+    text: "好", status: "done" as const, error: null, citations: [],
+    steps: [{ kind: "pages" as const, from: 1, to: 2, failed: false }, { kind: "web" as const, query: "ARP", url: null, failed: false }],
+    sources: [{ url: "https://example.org/arp", title: "ARP" }], files: [{ name: "图/arp.html", version: "a".repeat(64) }],
+    usage: { input: 10, cached: 4, output: 2 },
+  };
+  store.update(assistantMessageId, ending);
+  expect(store.message(assistantMessageId)).toMatchObject(ending);
+  expect(store.viewedPage(userMessageId)).toBe(7);
+  expect(store.viewedPage("q")).toBeNull();
+});
+
+test("past conversations are listed in the order they began, without the ones never asked", () => {
+  const store = open();
+  store.addThread("s2", "main", null);
+  store.addQuestion(store.addThread("other", "main", null).id, "别的书的问题", null, null, null);
+  expect(store.pastConversations("b").map(({ thread, sectionTitle, messages }) => [thread.id, sectionTitle, messages.length]))
+    .toEqual([["main", "第一节", 2], ["side", "第一节", 1]]);
+});

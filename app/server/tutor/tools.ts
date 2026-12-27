@@ -1,0 +1,161 @@
+/** The environment an answer is written in: what the AI can look at and do. It decides itself whether and how often to use it. */
+import { z } from "zod";
+import { blockText } from "../../shared/blocks.ts";
+import type { Block, Book, FileRef, Section, Step, ThreadKind } from "../../shared/contracts.ts";
+import { WlError } from "../errors.ts";
+import type { AgentTool } from "./model.ts";
+
+/** Characters: of one result, and of all results for one question. */
+const LIMITS = { resultChars: 60_000, totalChars: 300_000 };
+const CUT = "\n[cut: too long, ask for less at a time]";
+/** Longer texts are handed out in parts of this many characters. */
+const PART = 50_000;
+const MAX_FOUND = 40;
+const EXCERPT = 300;
+
+type Conversation = { title: string; kind: ThreadKind; messages: { role: "user" | "assistant"; text: string }[] };
+type Files = {
+  list(): { name: string; bytes: number }[]; read(name: string): string; write(name: string, content: string): FileRef;
+};
+export type Environment = {
+  book: Book; sections: Section[]; viewing: { section: string; page: number | null }; workspace: Files;
+  blocks: (first: number, last: number) => Block[];
+  /** Every earlier conversation about the book, oldest first. Left out for a side question, which starts from nothing. */
+  history?: () => Conversation[];
+};
+type Reports = { step: (step: Step) => void; file: (file: FileRef) => void };
+/** `Step` without `failed`, which is known only after the tool has run. */
+type Doing<S = Step> = S extends Step ? Omit<S, "failed"> : never;
+
+const Part = z.int().min(1).optional().describe("Which part, from 1. Leave it out for the first.");
+
+/** A reason the model can act on. */
+class Refusal extends Error {}
+
+/** The tools for one question: the limit on what they return counts from here. */
+export function toolbox(environment: Environment, on: Reports, limits: Partial<typeof LIMITS> = {}): AgentTool[] {
+  const { resultChars, totalChars } = { ...LIMITS, ...limits };
+  let returned = 0;
+
+  const define = <S extends z.ZodType>(name: string, description: string, schema: S, doing: (input: z.infer<S>) => Doing, work: (input: z.infer<S>) => string): AgentTool => ({
+    name, description, parameters: z.toJSONSchema(schema),
+    run: (raw) => {
+      const input = schema.safeParse(raw);
+      if (!input.success) return { text: `The input does not fit. ${z.prettifyError(input.error)}`, failed: true };
+      if (returned >= totalChars) return { text: "Enough has been read for one question. Answer with what you have.", failed: true };
+      let text: string;
+      let failed = false;
+      try {
+        text = work(input.data);
+      } catch (error) {
+        failed = true;
+        text = error instanceof Refusal || error instanceof WlError ? error.message : "This tool failed for a reason inside WL. Go on without it.";
+      }
+      on.step({ ...doing(input.data), failed });
+      const room = Math.min(resultChars, totalChars - returned);
+      if (text.length > room) text = `${text.slice(0, Math.max(0, room - CUT.length))}${CUT}`.slice(0, room);
+      returned += text.length;
+      return { text, failed };
+    },
+  });
+
+  return [...bookTools(environment, define), ...(environment.history ? historyTools(environment.history, define) : []), ...fileTools(environment.workspace, on, define)];
+}
+
+type Define = <S extends z.ZodType>(name: string, description: string, schema: S, doing: (input: z.infer<S>) => Doing, work: (input: z.infer<S>) => string) => AgentTool;
+
+function bookTools({ book, sections, viewing, blocks }: Environment, define: Define): AgentTool[] {
+  const readable = (first: number, last: number) => blocks(first, last).filter((block) => block.type !== "margin" && block.text.trim())
+    .toSorted((a, b) => a.page - b.page || a.order - b.order);
+  return [
+    define("list_contents", "The open textbook: its title and contents with page ranges, which pages have text, and the section and page the learner is looking at.",
+      z.object({}), () => ({ kind: "contents" }), () => {
+        const pages = [...new Set(readable(1, book.pageCount).map((block) => block.page))];
+        return [`${book.title} (${book.pageCount} pages)`,
+          `The learner is in "${viewing.section}"${viewing.page === null ? "" : `, looking at page ${viewing.page}`}.`,
+          `Pages with text: ${ranges(pages) || "none yet"}`, "", ...sections.map((s) => `${"  ".repeat(s.level - 1)}${s.title} (p.${s.startPage}-${s.endPage})`)].join("\n");
+      }),
+    define("read_pages", "The text of pages of the open textbook, first and last included. Page numbers are those of the PDF, as in list_contents and in what the learner says. "
+      + "The text was recognised by a program, so characters and formulas can be wrong.",
+      z.object({ from: z.int().min(1), to: z.int().min(1) }), ({ from, to }) => ({ kind: "pages", from, to }), ({ from, to }) => {
+        if (to < from || to > book.pageCount) throw new Refusal(`"from" must not be after "to", and the book ends at page ${book.pageCount}.`);
+        const found = Map.groupBy(readable(from, to), (block) => block.page);
+        return Array.from({ length: to - from + 1 }, (_, i) => from + i)
+          .map((page) => `[p.${page}]\n${found.get(page)?.map(blockText).join("\n") ?? "(no text: this page has not been parsed)"}`).join("\n\n");
+      }),
+    define("search_book", "Finds the paragraphs of the open textbook that contain all the given words, separated by spaces.",
+      z.object({ words: z.string().trim().min(1) }), ({ words }) => ({ kind: "book", words }), ({ words }) => {
+        const found = readable(1, book.pageCount).filter((block) => holds(block.text, words));
+        return listed(found.map((block) => `[p.${block.page}] ${excerpt(blockText(block), words)}`), "paragraph");
+      }),
+  ];
+}
+
+function historyTools(history: () => Conversation[], define: Define): AgentTool[] {
+  let kept: Conversation[] | null = null;   // read once, so that c1 stays the same conversation
+  const all = () => kept ??= history();
+  const label = (conversation: Conversation) => `[c${all().indexOf(conversation) + 1}] ${conversation.kind === "side" ? "side question" : "main conversation"}, section "${conversation.title}"`;
+  return [
+    define("search_history", "The learner's earlier conversations about this book, side questions included. With words, separated by spaces: the messages that contain all of them. Without: a list of the conversations.",
+      z.object({ words: z.string().trim().optional() }), ({ words }) => ({ kind: "history", words: words || null }), ({ words }) => {
+        if (!words) return all().map((past) => `${label(past)}: ${excerpt(past.messages[0]?.text ?? "", "")}`).join("\n") || "There are none.";
+        return listed(all().flatMap((past) => past.messages.filter((message) => holds(message.text, words))
+          .map((message) => `${label(past)}, ${speaker(message.role)}: ${excerpt(message.text, words)}`)), "message");
+      }),
+    define("read_history", "One earlier conversation in full. A long one comes in parts.", z.object({ conversation: z.string().describe("A number from search_history, such as c3."), part: Part }),
+      () => ({ kind: "history", words: null }), ({ conversation, part }) => {
+        const past = /^c\d+$/.test(conversation) ? all()[Number(conversation.slice(1)) - 1] : undefined;
+        if (!past) throw new Refusal(`There is no conversation ${JSON.stringify(conversation)}. search_history lists them.`);
+        return partOf([label(past), ...past.messages.map((message) => `${speaker(message.role)}: ${message.text}`)].join("\n\n"), part);
+      }),
+  ];
+}
+
+function fileTools(workspace: Files, on: Reports, define: Define): AgentTool[] {
+  return [
+    define("list_files", "The files in your own workspace for this book. They stay from one conversation to the next.", z.object({}), () => ({ kind: "files" }), () =>
+      workspace.list().map(({ name, bytes }) => `${name} (${bytes} bytes)`).join("\n") || "The workspace is empty."),
+    define("read_file", "The text of a file in your workspace. A long one comes in parts.", z.object({ name: z.string(), part: Part }), ({ name }) => ({ kind: "read", name }), ({ name, part }) => partOf(workspace.read(name), part)),
+    define("write_file", "Writes a text file in your workspace, replacing one of the same name. To show an HTML page or an SVG picture in the answer, put ![title](name) on a line of its own "
+      + "where it belongs. An HTML page must be a single file with its styles and scripts inside: it runs without network access and cannot load anything.",
+      z.object({ name: z.string().describe("A path inside the workspace, such as arp.html"), content: z.string() }), ({ name }) => ({ kind: "write", name }), ({ name, content }) => {
+        const file = workspace.write(name, content);
+        on.file(file);
+        return `Written: ${file.name}`;
+      }),
+  ];
+}
+
+function partOf(text: string, part = 1): string {
+  const parts = Math.max(1, Math.ceil(text.length / PART));
+  if (part > parts) throw new Refusal(`There are only ${parts} parts.`);
+  // An emoji takes two places in a string. One that lies across a border belongs to the part before it.
+  const border = (at: number) => /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(at - 1, at + 1)) ? at + 1 : at;
+  return parts === 1 ? text : `${text.slice(border((part - 1) * PART), border(part * PART))}\n[part ${part} of ${parts}]`;
+}
+
+const speaker = (role: "user" | "assistant") => role === "user" ? "Learner" : "AI";
+const wordsOf = (words: string) => words.toLowerCase().split(/\s+/).filter(Boolean);
+const holds = (text: string, words: string) => wordsOf(words).every((word) => text.toLowerCase().includes(word));
+
+/** The part of a text around the first of the words. */
+function excerpt(text: string, words: string): string {
+  const at = Math.max(0, text.toLowerCase().indexOf(wordsOf(words)[0] ?? "") - EXCERPT / 3);
+  return `${at ? "…" : ""}${text.slice(at, at + EXCERPT)}${at + EXCERPT < text.length ? "…" : ""}`.replace(/\s+/g, " ");
+}
+
+function listed(found: string[], what: string): string {
+  if (!found.length) return "Nothing found.";
+  const head = `${found.length} ${what}${found.length > 1 ? "s" : ""}${found.length > MAX_FOUND ? `, here are the first ${MAX_FOUND}` : ""}:`;
+  return [head, ...found.slice(0, MAX_FOUND)].join("\n");
+}
+
+function ranges(pages: number[]): string {
+  const found: [first: number, last: number][] = [];
+  for (const page of pages) {
+    const current = found.at(-1);
+    if (current?.[1] === page - 1) current[1] = page;
+    else found.push([page, page]);
+  }
+  return found.map(([first, last]) => first === last ? `${first}` : `${first}-${last}`).join(", ");
+}

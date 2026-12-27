@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import type { Book, ParseProgress, Section, SelectionInput } from "../shared/contracts.ts";
-import { ApiFailure, messageOf, type Api } from "./api.ts";
+import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
+import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
+import { BookSettings } from "./BookSettings.tsx";
+import { Chat } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { openPdf, type PdfSource } from "./pdf.ts";
 import { Reader } from "./Reader.tsx";
@@ -19,9 +21,15 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [sectionsRound, setSectionsRound] = useState(0);
   const [openId, setOpenId] = useState(() => recall(`section:${book.id}`));
   const [showContents, setShowContents] = useState(openId === null);
+  /** Hidden only while it holds something not saved. Otherwise it is null, so that opening it reads the setting again. */
+  const [settings, setSettings] = useState<"shown" | "hidden" | null>(null);
+  const settingsEdited = useRef(false);
+  const showSettings = settings === "shown";
+  const closeSettings = () => setSettings(settingsEdited.current ? "hidden" : null);
   const [target, setTarget] = useState(() => ({ page: Math.min(book.pageCount, Number(recall(`page:${book.id}`)) || 1) }));
   const [page, setPage] = useState(target.page);
-  const [selection, setSelection] = useState<SelectionInput | null>(null);
+  const [attached, setAttached] = useState<Attached | null>(null);
+  const selection = attached && "selection" in attached ? attached.selection : null;
   const { progress, trouble, refresh } = useProgress(api, book.id);
   const open = sections?.find((section) => section.id === openId) ?? null;
 
@@ -55,13 +63,14 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const openSection = (section: Section) => {
     remember(`section:${book.id}`, section.id);
     setOpenId(section.id);
+    if (section.id !== openId) setAttached((now) => now && "quote" in now ? null : now);   // its answer belongs to the section left
     setShowContents(false);
     setTarget({ page: section.startPage });
     act(api.openSection(section.id));
   };
-  const select = (picked: SelectionInput | null) => {
-    setSelection(picked);
-    if (picked) setShowContents(false);
+  const attach = (now: Attached | null) => {
+    setAttached(now);
+    if (now) setShowContents(false);
   };
   const onPageChange = (n: number) => {
     remember(`page:${book.id}`, String(n));
@@ -78,14 +87,19 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
       {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
       <Split left={pdf
         ? <Reader book={book} pdf={pdf} progress={progress} selection={selection} target={target} loadBlocks={loadBlocks}
-            onSelect={select} onPageChange={onPageChange} onRetry={(n) => act(api.retryPage(book.id, n))} />
+            onSelect={(picked) => attach(picked && { selection: picked })} onPageChange={onPageChange} onRetry={(n) => act(api.retryPage(book.id, n))} />
         : <section className="reader"><p className="opening">{problem ? "" : "正在打开教材"}</p></section>}
       right={
         <section className="study" aria-label="学习">
           <div className="study-bar">
             <h2>{open?.title ?? "选一节开始"}</h2>
-            <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+            <div className="row">
+              <button type="button" aria-expanded={showSettings} onClick={() => showSettings ? closeSettings() : setSettings("shown")}>设定</button>
+              <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+            </div>
           </div>
+          {settings && <div hidden={!showSettings}><BookSettings api={api} bookId={book.id} onEdit={() => { settingsEdited.current = true; }}
+            onSaved={() => { settingsEdited.current = false; closeSettings(); }} /></div>}
           {showContents && !sections && (
             <div className="study-body">{sectionsProblem
               ? <p role="alert" className="problem">{sectionsProblem} <button type="button" onClick={() => setSectionsRound((n) => n + 1)}>重新读取目录</button></p>
@@ -94,9 +108,15 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
           {showContents && sections
             ? <Contents book={book} sections={sections} openId={openId} page={page} onOpen={openSection}
                 onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
-            : !showContents && <div className="study-body">{selection
-                ? <SelectionCard selection={selection} onClear={() => setSelection(null)} />
-                : <p className="hint">在左边选中一段文字、一个公式或一块区域，这里会显示 AI 将收到的内容。</p>}</div>}
+            : !showContents && !open && <div className="study-body">
+                {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)} />}
+                <p className="hint">先在目录里选一节，就可以提问。</p>
+              </div>}
+          {open && (   // stays while the contents are shown, so that a half-typed question is not lost
+            <div className="chat-place" hidden={showContents}>
+              <Chat key={open.id} api={api} section={open} page={page} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
+            </div>
+          )}
         </section>} />
     </div>
   );

@@ -12,6 +12,8 @@ import { checkManualSections, sectionsFromOutline } from "./sections.ts";
 const BOOK = "id, title, path, sha256, page_count AS pageCount, kind";
 const SECTION = `id, book_id AS bookId, title, level, ord AS "order", start_page AS startPage, end_page AS endPage, source`;
 
+const FOREIGN_KEY_VIOLATED = 787;   // SQLITE_CONSTRAINT_FOREIGNKEY
+
 export class LibraryStore {
   readonly #db: DatabaseSync;
 
@@ -95,6 +97,15 @@ export class LibraryStore {
    * `items` is the whole new list: a manual section left out of it is removed. `base` is the list the change was made
    * from; when it is no longer the stored one, the change is refused so it cannot undo another tab's.
    */
+  #remove(sectionId: string): void {
+    try {
+      this.#db.prepare("DELETE FROM sections WHERE id = ?").run(sectionId);
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== FOREIGN_KEY_VIOLATED) throw error;
+      throw new WlError("logic", "section_in_use", "这一节已经有对话，不能删除。可以改它的标题和页码。");
+    }
+  }
+
   replaceManualSections(bookId: string, base: ManualSection[], items: ManualSection[]): Section[] {
     const checked = checkManualSections(items, this.getBook(bookId).pageCount);
     return transaction(this.#db, () => {
@@ -109,7 +120,7 @@ export class LibraryStore {
         else if (old.delete(id)) update.run(section.title, section.order, section.startPage, section.endPage, id);
         else throw new WlError("data", "bad_section", `“${section.title}”已经不存在，请刷新后再改。`);
       }
-      for (const id of old) this.#db.prepare("DELETE FROM sections WHERE id = ?").run(id);
+      for (const id of old) this.#remove(id);
       return this.listSections(bookId).filter((s) => s.source === "manual");
     });
   }

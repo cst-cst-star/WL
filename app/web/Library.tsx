@@ -28,7 +28,7 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
   };
 
   return (
-    <main className="library">
+    <>
       <h1>书架</h1>
       {books?.length === 0 && <p>还没有教材。在下面填一本 PDF 的路径，就可以开始读。</p>}
       {!!books?.length && (
@@ -52,6 +52,6 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
         <p className="hint">在资源管理器里选中文件，按 Ctrl+Shift+C 复制路径，再粘贴到这里。文件留在原处，不会被复制或上传。</p>
         {problem && <p role="alert" className="problem">{problem}</p>}
       </form>
-    </main>
+    </>
   );
 }

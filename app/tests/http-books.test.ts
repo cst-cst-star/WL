@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
+import type { ModelClient } from "../server/tutor/model.ts";
 import { openDb } from "../server/db.ts";
 import { createApp } from "../server/http/app.ts";
 import { LibraryStore } from "../server/library/store.ts";
+import type { StudyService } from "../server/study/service.ts";
 import { ParseQueue } from "../server/parsing/queue.ts";
 import { makePdf } from "./fixtures/make-pdf.ts";
 import { tempDir, writeFile } from "./fixtures/temp.ts";
@@ -24,7 +26,7 @@ function setup() {
   const webDir = path.join(dir, "dist");
   fs.mkdirSync(webDir);
   writeFile(webDir, "index.html", "<title>WL</title>");
-  const app = createApp({ library, queue, log, webDir });
+  const app = createApp({ library, queue, models: {} as ModelClient, study: {} as StudyService, files: { version: () => null }, log, webDir });
   const pdf = writeFile(dir, "书 a.pdf", makePdf([{ lines: ["x"] }, { lines: ["y"] }], [{ title: "一", page: 1 }]));
   const get = (url: string, headers = {}) => app.request(url, { headers: { ...HOST, ...headers } });
   const send = (method: string, url: string, body?: unknown) =>

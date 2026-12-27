@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ApiError, Block, Book, ParseProgress, Section, type ManualSection } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide } from "../shared/contracts.ts";
+
+/** What the next question is about: something picked in the book, or words of an answer. */
+export type Attached = NonNullable<NewSide>;
 
 /** A request the server refused or could not answer. `message` is ready to show. */
 export class ApiFailure extends Error {
@@ -48,6 +51,22 @@ async function call<T>(schema: z.ZodType<T>, method: string, url: string, body?:
 }
 
 const Nothing = z.undefined();
+const Accepted = z.object({ userMessageId: z.string(), assistantMessageId: z.string() });
+
+/** Listens to a thread. The browser connects again by itself, and the server then sends everything anew. */
+function events(threadId: string, onEvent: (event: StudyEvent) => void, onTrouble: (message: string) => void): () => void {
+  const source = new EventSource(`/api/threads/${threadId}/events`);
+  source.onmessage = (sent: MessageEvent<string>) => {
+    const event = StudyEvent.safeParse(JSON.parse(sent.data));
+    if (event.success) onEvent(event.data);
+    else onTrouble("WL 返回了意外的结果，请刷新页面。");
+  };
+  source.onerror = () => onTrouble(source.readyState === EventSource.CLOSED ? "收不到新的回答了，请刷新页面。" : "和 WL 的连接断了，正在重新连接。请确认运行 WL 的窗口还开着。");
+  return () => source.close();
+}
+
+/** A file as it was when an answer was written. It runs by itself in a tab, apart from WL. */
+export const versionUrl = ({ name, version }: FileRef) => `/api/files/${version}/${encodeURIComponent(name)}`;
 
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),
@@ -60,6 +79,23 @@ export const api = {
   sections: (bookId: string) => call(z.array(Section), "GET", `/books/${bookId}/sections`),
   /** `base` is the list the change was made from. */
   saveSections: (bookId: string, base: ManualSection[], sections: ManualSection[]) => call(z.array(Section), "PUT", `/books/${bookId}/sections`, { base, sections }),
+  auth: () => call(AuthStatus, "GET", "/auth"),
+  login: () => call(z.object({ url: z.url({ protocol: /^https$/ }) }), "POST", "/auth/login"),
+  logout: () => call(Nothing, "DELETE", "/auth"),
+  models: () => call(z.array(ModelInfo), "GET", "/models"),
+  selectModel: (id: string) => call(Nothing, "PUT", "/models/selected", { id }),
+  setting: (bookId: string) => call(BookSetting.extend({ folder: z.string() }), "GET", `/books/${bookId}/setting`),
+  saveSetting: (bookId: string, setting: BookSetting) => call(Nothing, "PUT", `/books/${bookId}/setting`, setting),
+  threads: (sectionId: string) => call(z.object({ main: Thread }), "GET", `/sections/${sectionId}/threads`),
+  events,
+  openSide: (sectionId: string, from: Attached | null) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
+  ask: async (threadId: string, text: string, attached: Attached | null, page: number) => {
+    const about = !attached ? { selection: null, quote: null } : "selection" in attached ? { ...attached, quote: null } : { selection: null, quote: attached };
+    await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, ...about, page });
+  },
+  stop: (threadId: string) => call(Nothing, "POST", `/threads/${threadId}/stop`),
+  retryAnswer: (messageId: string) => call(Nothing, "POST", `/messages/${messageId}/retry`),
+  selectionImageUrl: (selectionId: string) => `/api/selections/${selectionId}/image`,
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
 };
 export type Api = typeof api;
