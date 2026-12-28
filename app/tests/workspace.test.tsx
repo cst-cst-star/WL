@@ -219,6 +219,7 @@ test("a passage from the book says which page it is from, and opens the notes", 
   const blocks = vi.fn<Api["blocks"]>(() => Promise.resolve([{ id: "x", bookId: "b", page: 1, order: 0, type: "text", text: "ARP 用于解析。", bbox: [0.1, 0.1, 0.5, 0.5], parser: "p" }]));
   setup({}, { ...api, blocks });
   const page = await screen.findByRole("group", { name: "第 1 页" });
+  await waitFor(() => expect(page.querySelector(".block")).toBeTruthy());   // the words of the page have come
   const at = (x: number, y: number) => ({ clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true });
   fireEvent.pointerDown(page, at(50, 50));
   fireEvent.pointerMove(page, at(700, 700));

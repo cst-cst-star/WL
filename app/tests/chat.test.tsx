@@ -572,7 +572,8 @@ test("a look that fails after a good one is said, what was read stays, and the n
   vi.useFakeTimers();
   try {
     setup({ shown: true, talk: DEEP_TALK, questions });
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(0));   // the conversation is there, and asks for the questions
+    await act(() => vi.advanceTimersByTimeAsync(0));   // which have come
     expect(screen.getByText(/还没有问过/)).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(screen.getAllByRole("treeitem")).toHaveLength(3);
