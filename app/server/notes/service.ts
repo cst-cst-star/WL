@@ -51,7 +51,13 @@ export class NotesService {
     const space = this.#space(bookId);
     const from = fileOf(space, page);
     const file = freeFile(space, to, from);
-    this.#deps.links.rename(bookId, notePage(from), to, () => { space.rename(from, file); });
+    let moved = false;
+    try {
+      this.#deps.links.rename(bookId, notePage(from), to, () => { space.rename(from, file); moved = true; });
+    } catch (error) {
+      if (moved) space.rename(file, from);   // the link could not be stored, so the page keeps the name it has there
+      throw error;
+    }
     const version = space.versionOf(file);
     if (!version) throw missing();
     return { name: to, version };

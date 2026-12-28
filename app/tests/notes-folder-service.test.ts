@@ -310,6 +310,30 @@ test("a page and its link go together, or neither does", async () => {
   expect((await folder.view("b")).links).toEqual([]);
 });
 
+test("the last choice of a folder counts, however long an earlier one takes to check", async () => {
+  const { folder, vault } = await withFolder({ chosen: false });
+  const real = fs.promises.realpath;
+  let answer: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  vi.spyOn(fs.promises, "realpath").mockImplementation((async (at: string) => { await slow; return real(at); }) as unknown as typeof real);
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const earlier = folder.setFolder(vault);
+  await folder.setFolder(null);
+  answer();
+  await earlier;
+  expect((await folder.view("b")).folder).toBeNull();
+});
+
+test("a page whose new name cannot be stored keeps the old one, and its link", async () => {
+  const { notes, folder, db } = await linked();
+  const real = db.exec.bind(db);
+  const exec = vi.spyOn(db, "exec").mockImplementation((sql) => { if (sql === "COMMIT") throw new Error("disk full"); real(sql); });
+  expect(() => notes.rename("b", "ARP", "B")).toThrow("disk full");
+  exec.mockRestore();
+  expect(notes.list("b").map(({ name }) => name)).toEqual(["ARP"]);
+  expect((await folder.view("b")).links).toMatchObject([{ page: "ARP", state: "same" }]);
+});
+
 test("looking changes nothing in the folder", async () => {
   const { folder, vault, page } = await linked();
   page("ARP", "二");

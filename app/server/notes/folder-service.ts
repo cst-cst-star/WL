@@ -18,6 +18,8 @@ const MAX_PAGE_NAME = 120;
 export class NoteFolderService {
   readonly #deps: Deps;
   readonly #folders: NoteFolders;
+  /** Counted, because checking a folder takes time and only the last choice is meant. */
+  #choices = 0;
 
   constructor(deps: Deps) {
     this.#deps = deps;
@@ -25,7 +27,9 @@ export class NoteFolderService {
   }
 
   async setFolder(folder: string | null): Promise<void> {
-    this.#deps.links.setFolder(folder === null ? null : await this.#folders.check(folder));
+    const choice = ++this.#choices;
+    const checked = folder === null ? null : await this.#folders.check(folder);
+    if (choice === this.#choices) this.#deps.links.setFolder(checked);
   }
 
   async view(bookId: string): Promise<FolderView> {
