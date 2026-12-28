@@ -381,6 +381,27 @@ test("names that differ only in case are one file or two, as the drive has it", 
   expect(disk(PLACE)).toBe(two ? "一" : "小写");
 });
 
+test("the states and the folder they are about belong together, also when it is changed meanwhile", async () => {
+  const { folder, home, vault } = await linked();
+  const other = path.join(home, "另一个库");
+  fs.mkdirSync(other);
+  const real = fs.promises.realpath;
+  let answer: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  vi.spyOn(fs.promises, "realpath").mockImplementation((async (at: string) => { if (at === fs.realpathSync.native(vault)) await slow; return real(at); }) as unknown as typeof real);
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const viewing = folder.view("b");
+  await folder.setFolder(other);
+  answer();
+  expect(await viewing).toMatchObject({ folder: fs.realpathSync.native(other), links: [{ state: "gone" }] });
+});
+
+test.runIf(process.platform === "win32")("on Windows a missing file has no second name either", async () => {
+  const { send, page, vault } = await linked();
+  fs.rmSync(path.join(vault, PLACE));
+  await expect(send("b", "另一页", { path: "网络/arp.md", base: page("另一页", "x") })).rejects.toThrow(code("folder_file_taken"));
+});
+
 test("looking changes nothing in the folder", async () => {
   const { folder, vault, page } = await linked();
   page("ARP", "二");

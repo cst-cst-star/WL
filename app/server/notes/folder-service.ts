@@ -1,6 +1,6 @@
 import type { AdoptNote, FolderFile, FolderFound, FolderView, LinkState, SendNote, TakeNote, TakenNote } from "../../shared/contracts.ts";
 import { noteFile, notePage, samePage } from "../../shared/notes.ts";
-import { NoteFolders, type NoteFolder } from "../adapters/note-folder.ts";
+import { NoteFolders, samePlace, type NoteFolder } from "../adapters/note-folder.ts";
 import { isSafeName, type Workspace, type Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -40,6 +40,7 @@ export class NoteFolderService {
     if (folder === null) return view;
     try {
       const there = await this.#folder();
+      if (this.#deps.links.folder() !== folder) return await this.view(bookId);   // chosen anew while the drive was asked
       return { ...view, links: this.#linksOf(bookId, space).map(({ file, ...link }) => ({ page: link.page, path: link.path, state: stateOf(link, space.versionOf(file), versionThere(there, link.path)) })) };
     } catch (error) {
       if (error instanceof WlError) return { ...view, problem: error.message };
@@ -61,7 +62,7 @@ export class NoteFolderService {
     const link = this.#free(folder, bookId, space, page, place);
     const there = folder.versionOf(place);
     if (there === version) return links.set(bookId, { page, path: place, version });
-    const expected = seen !== undefined ? seen : link && placeOf(folder, link.path) === place ? link.version : null;
+    const expected = seen !== undefined ? seen : link && samePlace(placeOf(folder, link.path), place) ? link.version : null;
     if (there !== expected) throw changedThere(place);
     if (there !== null) this.#keep(folder, space, place, there);
     await links.hold(bookId, page, place, async () => {
@@ -92,7 +93,7 @@ export class NoteFolderService {
     const space = this.#space(bookId);
     const place = folder.place(path);
     // Before reading: the page is there also when the file has become one that WL cannot read.
-    const known = this.#linksOf(bookId, space).find((link) => placeOf(folder, link.path) === place);
+    const known = this.#linksOf(bookId, space).find((link) => samePlace(placeOf(folder, link.path), place));
     if (known) return { page: known.page, already: true };
     const file = folder.read(place);
     if (!file) throw new WlError("data", "folder_file_missing", "笔记文件夹里没有这个文件了，请重新搜索。");
@@ -115,7 +116,7 @@ export class NoteFolderService {
   #free(folder: NoteFolder, bookId: string, space: Workspace, page: string, place: string): Link | undefined {
     this.#deps.links.mustBeFree(bookId, page, place);
     const links = this.#linksOf(bookId, space);
-    const other = links.find((link) => link.page !== page && placeOf(folder, link.path) === place);
+    const other = links.find((link) => link.page !== page && samePlace(placeOf(folder, link.path), place));
     if (other) throw new WlError("logic", "folder_file_taken", `“${other.page}”这一页已经在用 ${place} 了，请换个位置。`);
     return links.find((link) => link.page === page);
   }

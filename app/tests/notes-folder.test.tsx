@@ -218,6 +218,30 @@ test("a comparison is not acted on once another folder is chosen", async () => {
   expect(disk("网络/ARP.md")).toBe("那边");
 });
 
+test("what was found or typed for one folder is never used in another", async () => {
+  const { put, folder, home, notes } = await linked();
+  const other = path.join(home, "另一个库");
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, "旧.md"), "另一篇");
+  put("旧.md", "这一篇");
+  await click("写到别处");
+  await screen.findByLabelText("文件名");
+  await folder.setFolder(other);
+  fireEvent.focus(window);
+  await screen.findByText(/笔记文件夹刚换过/);
+  expect(screen.queryByLabelText("文件名")).toBeNull();
+  await click("全部");
+  await click("从笔记文件夹拿一页");
+  await button("旧.md");
+  await folder.setFolder(path.dirname(path.join(home, "我的 库", "x")));
+  await click("旧.md");   // before the panel has looked again
+  await screen.findByText(/笔记文件夹刚换过/);
+  expect(notes.list("b").map(({ name }) => name).toSorted()).toEqual(["ARP", "TCP"]);
+  await waitFor(() => expect(screen.queryByText(/没有找到|正在查找/)).toBeNull());
+  await click("网络/ARP.md");
+  await waitFor(() => expect(textIn(editorIn())).toBe("一"));
+});
+
 test("a hidden panel does not look into the folder", async () => {
   const { asked, show } = await setup({ ARP: "一" });
   await screen.findByText("只在 WL");

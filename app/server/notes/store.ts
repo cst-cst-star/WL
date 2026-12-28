@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { samePlace } from "../adapters/note-folder.ts";
 import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 
@@ -55,7 +56,7 @@ export class NoteLinks {
 
   mustBeFree(bookId: string, page: string | null, path: string | null): void {
     for (const held of this.#held) {
-      if (held.bookId === bookId && (held.page === page || held.path === path)) {
+      if (held.bookId === bookId && (held.page === page || (path !== null && samePlace(held.path, path)))) {
         throw new WlError("logic", "folder_writing", "正在写入笔记文件夹，等一下再试。", { retryable: true });
       }
     }

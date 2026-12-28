@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { NoteFolder, NoteFolders } from "../server/adapters/note-folder.ts";
+import { NoteFolder, NoteFolders, samePlace } from "../server/adapters/note-folder.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
 const code = (name: string): unknown => expect.objectContaining({ code: name });
@@ -188,4 +188,10 @@ test("a search looks at twenty thousand entries and no more", async () => {
   vi.spyOn(fs.promises, "readdir").mockResolvedValue([...Array.from({ length: 20_000 }, (_, i) => entry(`${i}.txt`)), entry("last.md")] as never);
   onTestFinished(() => { vi.restoreAllMocks(); });
   expect(await folder.find("last")).toEqual({ files: [], folders: [], more: true });
+});
+
+test("two spellings are one place only where the system says so", () => {
+  expect(["win32", "darwin", "linux"].map((system) => samePlace("Net/ARP.md", "net/arp.md", system))).toEqual([true, true, false]);
+  expect(["win32", "linux"].map((system) => samePlace("网络/ARP.md", "网络/ARP.md", system))).toEqual([true, true]);
+  expect(samePlace("ARP.md", "ARP2.md", "win32")).toBe(false);
 });

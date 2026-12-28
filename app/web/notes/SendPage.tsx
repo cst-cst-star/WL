@@ -22,6 +22,16 @@ export function SendPage({ api, bookId, page, view, problem: folderProblem, save
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const folder = view?.folder ?? null;
+  // What was compared or typed is about the folder in view then, and ends with it.
+  const [about, setAbout] = useState(folder);
+  if (folder !== about) {
+    setAbout(folder);
+    if (step && about !== null) {
+      setStep(null);
+      setProblem("笔记文件夹刚换过，什么都没有写。请看清是哪个文件夹再操作。");
+    }
+  }
   const covered = step?.kind === "differ";
   const cover = useRef(onCover);
   useEffect(() => { cover.current = onCover; }, [onCover]);
@@ -71,7 +81,6 @@ export function SendPage({ api, bookId, page, view, problem: folderProblem, save
     unlessChanged(folder, path, true, () => which === "here" ? api.sendNote(bookId, page, { folder, path, base: here.version, seen: there.version })
       : api.adoptNote(bookId, page, { folder, path, base: here.version, seen: there.version })));
 
-  const folder = view?.folder ?? null;
   const start = () => {
     setProblem(null);
     if (folder === null) setStep({ kind: "folder" });

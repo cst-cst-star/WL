@@ -188,6 +188,10 @@ export class NoteFolder {
   }
 }
 
+/** Whether two paths, as `place` gives them, are one file. A file that is not there has no spelling of its own to go by. */
+export const samePlace = (a: string, b: string, system: string = process.platform): boolean =>
+  a === b || (["win32", "darwin"].includes(system) && a.toLowerCase() === b.toLowerCase());
+
 const isMarkdown = (name: string) => /[^/\\]\.md$/i.test(name);
 
 function isFolder(folder: string): boolean {

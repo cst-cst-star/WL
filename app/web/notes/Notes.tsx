@@ -172,7 +172,10 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   });
 
   const take = async (path: string) => {
-    const { page } = await api.takeNote(bookId, { folder: folder?.folder ?? "", path });
+    const { page } = await api.takeNote(bookId, { folder: folder?.folder ?? "", path }).catch((error: unknown) => {
+      void lookInFolder();
+      throw error;
+    });
     open(page);
     await changed();
   };
@@ -200,7 +203,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       {!inView && !compared && (
         <div className="note-list">
           {asking?.kind === "folder" ? <FolderSetting api={api} folder={folder?.folder ?? null} onCancel={() => setAsking(null)} onDone={async () => { await lookInFolder(); setAsking(null); }} />
-            : asking?.kind === "take" ? <TakePage api={api} onTake={take} onCancel={() => setAsking(null)} />
+            : asking?.kind === "take" ? <TakePage key={folder?.folder} api={api} onTake={take} onCancel={() => setAsking(null)} />
             : folder && (
               <div className="folder">
                 <p className="hint">{folder.folder === null ? "还没有设笔记文件夹。设了以后，可以把笔记写到 Obsidian 等软件里。" : `笔记文件夹：${folder.folder}`}</p>
