@@ -187,6 +187,12 @@ blockquote { margin: 0; }
 .prose :is(th, td) { border: 1px solid var(--desk-edge); padding: 0.25rem 0.7rem; text-align: start; }
 .prose .katex-display { overflow: auto hidden; margin: 0.8rem 0; padding: 2px 0; }
 
+/* On a low screen the open side question needs the room more than the tree above it */
+@media (max-height: 800px) {
+  .chat:has(.side) > .questions { max-height: 5.5rem; }
+  .side { top: 0.6rem; }
+}
+
 @media (max-width: 760px) {
   .split { grid-template-columns: 1fr !important; grid-template-rows: 1fr 1fr; }
   .divider { display: none; }
