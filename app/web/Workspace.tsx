@@ -4,6 +4,8 @@ import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
 import { BookSettings } from "./BookSettings.tsx";
 import { Chat } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
+import { Notes, type NotesHandle } from "./notes/Notes.tsx";
+import { useNotePages } from "./notes/use-note-pages.ts";
 import { openPdf, type PdfSource } from "./pdf.ts";
 import { Reader } from "./Reader.tsx";
 import { SelectionCard } from "./SelectionCard.tsx";
@@ -12,7 +14,7 @@ import { recall, remember } from "./remember.ts";
 const POLL_MS = 2000;
 const MAX_MISSES = 10;
 
-/** One open book: the page on the left, the study panel on the right. */
+/** One open book: the page on the left, the study panel beside it, and the notes on the right when they are wanted. */
 export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeave: () => void }) {
   const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -31,6 +33,10 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [attached, setAttached] = useState<Attached | null>(null);
   const selection = attached && "selection" in attached ? attached.selection : null;
   const { progress, trouble, refresh } = useProgress(api, book.id);
+  const [showNotes, setShowNotes] = useState(() => recall("notes-shown") === "yes");
+  const [openNote, setOpenNote] = useState<string | null>(null);
+  const notes = useRef<NotesHandle>(null);
+  const { pages: notePages, problem: notesProblem, refresh: refreshNotes } = useNotePages(api, book.id);
   const open = sections?.find((section) => section.id === openId) ?? null;
 
   useEffect(() => {
@@ -72,6 +78,14 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     setAttached(now);
     if (now) setShowContents(false);
   };
+  const toggleNotes = (shown: boolean) => {
+    remember("notes-shown", shown ? "yes" : "no");
+    setShowNotes(shown);
+  };
+  const leave = async () => {
+    if (await notes.current?.flush() === false) toggleNotes(true);   // words are left that could not be saved
+    else onLeave();
+  };
   const onPageChange = (n: number) => {
     remember(`page:${book.id}`, String(n));
     setPage(n);
@@ -80,12 +94,12 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   return (
     <div className="workspace">
       <header className="top">
-        <button type="button" onClick={onLeave}>书架</button>
+        <button type="button" onClick={() => void leave()}>书架</button>
         <strong className="book-title">{book.title}</strong>
         <ParseStatus progress={progress} trouble={trouble} onReconnect={refresh} onResume={() => act(api.resume(book.id))} />
       </header>
       {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
-      <Split left={pdf
+      <Split name="notes" label="调整笔记的宽度" start={70} closed={!showNotes} left={<Split name="book" label="调整两栏宽度" start={58} left={pdf
         ? <Reader book={book} pdf={pdf} progress={progress} selection={selection} target={target} loadBlocks={loadBlocks}
             onSelect={(picked) => attach(picked && { selection: picked })} onPageChange={onPageChange} onRetry={(n) => act(api.retryPage(book.id, n))} />
         : <section className="reader"><p className="opening">{problem ? "" : "正在打开教材"}</p></section>}
@@ -96,6 +110,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
             <div className="row">
               <button type="button" aria-expanded={showSettings} onClick={() => showSettings ? closeSettings() : setSettings("shown")}>设定</button>
               <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+              <button type="button" aria-expanded={showNotes} onClick={() => toggleNotes(!showNotes)}>笔记</button>
             </div>
           </div>
           {settings && <div hidden={!showSettings}><BookSettings api={api} bookId={book.id} onEdit={() => { settingsEdited.current = true; }}
@@ -114,10 +129,11 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
               </div>}
           {open && (   // stays while the contents are shown, so that a half-typed question is not lost
             <div className="chat-place" hidden={showContents}>
-              <Chat key={open.id} api={api} section={open} page={page} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
+              <Chat key={open.id} api={api} section={open} page={page} note={openNote} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
             </div>
           )}
-        </section>} />
+        </section>} />}
+      right={<Notes ref={notes} api={api} bookId={book.id} shown={showNotes} pages={notePages} problem={notesProblem} onChanged={refreshNotes} onOpen={setOpenNote} onHide={() => toggleNotes(false)} />} />
     </div>
   );
 }
@@ -170,13 +186,14 @@ function useProgress(api: Api, bookId: string) {
   return { progress, trouble, refresh: useCallback(() => setRound((n) => n + 1), []) };
 }
 
-function Split({ left, right }: { left: ReactNode; right: ReactNode }) {
+/** Two columns with a divider. `name` is what its place is remembered by, `start` the share of the left one at first. `closed` hides the right one, which stays alive. */
+function Split({ name, label, start, closed = false, left, right }: { name: string; label: string; start: number; closed?: boolean; left: ReactNode; right: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
-  const [share, setShare] = useState(() => Number(recall("split")) || 58);
+  const [share, setShare] = useState(() => Number(recall(`split:${name}`)) || start);
   const change = (value: number) => {
     const next = Math.min(80, Math.max(25, value));
     setShare(next);
-    remember("split", String(next));
+    remember(`split:${name}`, String(next));
   };
   const onMove = (event: PointerEvent) => {
     if (!event.buttons || !root.current) return;
@@ -188,9 +205,9 @@ function Split({ left, right }: { left: ReactNode; right: ReactNode }) {
     if (event.key === "ArrowRight") change(share + 2);
   };
   return (
-    <div className="split" ref={root} style={{ gridTemplateColumns: `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
+    <div className={`split split-${name}`} ref={root} style={{ gridTemplateColumns: closed ? "minmax(0, 1fr)" : `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
       {left}
-      <div className="divider" role="separator" aria-orientation="vertical" aria-label="调整两栏宽度" aria-valuenow={Math.round(share)} tabIndex={0}
+      <div className="divider" hidden={closed} role="separator" aria-orientation="vertical" aria-label={label} aria-valuenow={Math.round(share)} tabIndex={0}
         onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={onMove} onKeyDown={onKey} />
       {right}
     </div>

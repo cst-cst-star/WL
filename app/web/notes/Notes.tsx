@@ -1,0 +1,174 @@
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { z } from "zod";
+import type { NoteInfo } from "../../shared/contracts.ts";
+import { messageOf, type Api } from "../api.ts";
+import { recall, remember } from "../remember.ts";
+import { NotePage, type PageHandle } from "./NotePage.tsx";
+
+export type NotesHandle = {
+  /** Saves every open page. False when words are left that could not be saved. */
+  flush(): Promise<boolean>;
+};
+/** `onOpen` is told the page in view, or null when none is. */
+type Props = {
+  api: Api; bookId: string; shown: boolean; pages: NoteInfo[] | null; problem?: string | null;
+  onChanged: () => Promise<void>; onOpen: (page: string | null) => void; onHide: () => void; ref?: Ref<NotesHandle>;
+};
+/** `id` stays when a page is renamed. */
+type Tab = { id: number; name: string };
+type Asking = { kind: "new" } | { kind: "rename" | "remove"; page: string };
+
+const Remembered = z.object({ open: z.array(z.string()), active: z.string().nullable() });
+function remembered(bookId: string): z.infer<typeof Remembered> {
+  try {
+    return Remembered.parse(JSON.parse(recall(`notes:${bookId}`) ?? ""));
+  } catch {
+    return { open: [], active: null };
+  }
+}
+
+/** The notes of a book: the pages that are open, and a list of all. */
+export function Notes({ api, bookId, shown, pages, problem: listProblem = null, onChanged, onOpen, onHide, ref }: Props) {
+  const [start] = useState(() => remembered(bookId));
+  const [tabs, setTabs] = useState<Tab[]>(() => start.open.map((name, id) => ({ id, name })));
+  const [active, setActive] = useState<number | null>(() => tabs.find(({ name }) => name === start.active)?.id ?? null);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const nextId = useRef(tabs.length);
+  const handles = useRef(new Map<number, PageHandle>());
+  const inView = tabs.find(({ id }) => id === active) ?? null;
+  const openName = shown ? inView?.name ?? null : null;
+
+  useEffect(() => { remember(`notes:${bookId}`, JSON.stringify({ open: tabs.map(({ name }) => name), active: inView?.name ?? null })); }, [bookId, tabs, inView]);
+  const tell = useRef(onOpen);
+  useEffect(() => { tell.current = onOpen; }, [onOpen]);
+  useEffect(() => { tell.current(openName); }, [openName]);
+  useEffect(() => {
+    const onLeave = (event: BeforeUnloadEvent) => {
+      const unsaved = [...handles.current.values()].filter((page) => page.unsaved());
+      if (!unsaved.length) return;
+      unsaved.forEach((page) => void page.flush());
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, []);
+  useImperativeHandle(ref, () => ({
+    flush: async () => {
+      const open = [...handles.current];
+      const saved = await Promise.all(open.map(([, page]) => page.flush()));
+      const left = open.find((_, i) => !saved[i]);
+      if (left) setActive(left[0]);
+      return !left;
+    },
+  }), []);
+
+  const open = (name: string) => {
+    const known = tabs.find((tab) => tab.name === name);
+    const id = known?.id ?? nextId.current++;
+    if (!known) setTabs((now) => [...now, { id, name }]);
+    setActive(id);
+    setAsking(null);
+    setProblem(null);
+  };
+  const drop = (id: number) => {
+    setTabs((now) => now.filter((tab) => tab.id !== id));
+    setActive((now) => now === id ? tabs.findLast((tab) => tab.id !== id)?.id ?? null : now);
+  };
+  const close = async (id: number) => {
+    if (await handles.current.get(id)?.flush() !== false) drop(id);
+    else setActive(id);
+  };
+  const attempt = async (work: () => Promise<void>) => {
+    setProblem(null);
+    try { await work(); } catch (error) { setProblem(messageOf(error)); }
+  };
+
+  const create = (name: string) => attempt(async () => {
+    await api.saveNote(bookId, name, { text: "", base: null });
+    open(name);
+    await onChanged();
+  });
+  const rename = (page: string, to: string) => attempt(async () => {
+    const tab = tabs.find(({ name }) => name === page);
+    const handle = tab && handles.current.get(tab.id);
+    if (handle && !await handle.flush()) return setProblem("这一页还有没存上的字，先处理好再改名。");
+    const { name } = await api.renameNote(bookId, page, to);
+    handle?.renamed(name);
+    setTabs((now) => now.map((known) => known.name === page ? { ...known, name } : known));
+    setAsking(null);
+    await onChanged();
+  });
+  const removePage = (page: string) => attempt(async () => {
+    const tab = tabs.find(({ name }) => name === page);
+    if (tab) await handles.current.get(tab.id)?.flush();   // so that what WL keeps of it is all there was
+    await api.removeNote(bookId, page);
+    if (tab) drop(tab.id);
+    setAsking(null);
+    await onChanged();
+  });
+
+  return (
+    <section className="notes" aria-label="笔记" hidden={!shown}>
+      <div className="notes-bar">
+        <div role="tablist" aria-label="打开的笔记">
+          {tabs.map(({ id, name }) => (
+            <span key={id} className="tab" data-active={id === active || undefined}>
+              <button type="button" role="tab" aria-selected={id === active} onClick={() => setActive(id)}>{name}</button>
+              <button type="button" className="quiet" aria-label={`关闭 ${name}`} onClick={() => void close(id)}>×</button>
+            </span>
+          ))}
+        </div>
+        <button type="button" aria-label="新建一页" title="新建一页" onClick={() => { setActive(null); setAsking({ kind: "new" }); setProblem(null); }}>＋</button>
+        <button type="button" aria-pressed={!inView} onClick={() => { setActive(null); setAsking(null); setProblem(null); }}>全部</button>
+        <button type="button" onClick={onHide}>收起</button>
+      </div>
+      {!inView && (
+        <div className="note-list">
+          {asking?.kind === "new" && <NameForm start="" action="新建" onDone={create} onCancel={() => setAsking(null)} />}
+          {problem && <p role="alert" className="problem">{problem}</p>}
+          {!pages && <p className={listProblem ? "problem" : "hint"}>{listProblem ?? "正在读取笔记"}</p>}
+          {pages?.length === 0 && !asking && <p className="hint">还没有笔记。点“＋”新建一页，自己写，或者让 AI 帮你记。</p>}
+          {pages && pages.length > 0 && (
+            <ul aria-label="全部笔记">
+              {pages.map(({ name }) => (
+                <li key={name}>
+                  {asking?.kind === "rename" && asking.page === name
+                    ? <NameForm start={name} action="改名" onDone={(to) => rename(name, to)} onCancel={() => setAsking(null)} />
+                    : <button type="button" className="quiet" onClick={() => open(name)}>{name}</button>}
+                  {asking?.kind === "remove" && asking.page === name
+                    ? <span className="row"><button type="button" className="danger" onClick={() => void removePage(name)}>确认删除</button><button type="button" onClick={() => setAsking(null)}>不删</button></span>
+                    : asking?.kind === "rename" && asking.page === name ? null : <span className="row">
+                        <button type="button" className="quiet" aria-label={`改名 ${name}`} onClick={() => { setAsking({ kind: "rename", page: name }); setProblem(null); }}>改名</button>
+                        <button type="button" className="quiet danger" aria-label={`删除 ${name}`} onClick={() => { setAsking({ kind: "remove", page: name }); setProblem(null); }}>删除</button>
+                      </span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {tabs.map(({ id, name }) => (
+        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active} onGone={() => drop(id)}
+          ref={(page) => { if (page) handles.current.set(id, page); else handles.current.delete(id); }} />
+      ))}
+    </section>
+  );
+}
+
+function NameForm({ start, action, onDone, onCancel }: { start: string; action: string; onDone: (name: string) => Promise<void>; onCancel: () => void }) {
+  const [name, setName] = useState(start);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form className="row" onSubmit={(event) => {
+      event.preventDefault();
+      if (!name.trim() || busy) return;
+      setBusy(true);
+      void onDone(name.trim()).finally(() => setBusy(false));
+    }}>
+      <input aria-label="页名" placeholder="页名，例如 ARP" autoFocus value={name} onChange={(event) => setName(event.target.value)} />
+      <button type="submit" className="primary" disabled={!name.trim() || busy}>{action}</button>
+      <button type="button" onClick={onCancel}>取消</button>
+    </form>
+  );
+}

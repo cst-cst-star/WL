@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, Note, NoteInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote } from "../shared/contracts.ts";
 
 /** What the next question is about: something picked in the book, or words of an answer. */
 export type Attached = NonNullable<NewSide>;
@@ -73,6 +73,8 @@ export const contentUrl = (file: FileRef) => `${versionUrl(file)}/content`;
 /** Fails with the reason when a file cannot be opened, which a frame would not tell. The answer is a page, not JSON, hence null. */
 export const checkFile = ({ name, version }: FileRef) => call(z.null(), "GET", `/files/${version}/${encodeURIComponent(name)}`);
 
+const noteUrl = (bookId: string, name: string) => `/books/${bookId}/notes/${encodeURIComponent(name)}`;
+
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),
   importBook: (path: string) => call(Book, "POST", "/books", { path }, IMPORT_TIMEOUT_MS),
@@ -94,13 +96,19 @@ export const api = {
   threads: (sectionId: string) => call(z.object({ main: Thread }), "GET", `/sections/${sectionId}/threads`),
   events,
   openSide: (sectionId: string, from: Attached | null) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
-  ask: async (threadId: string, text: string, attached: Attached | null, page: number) => {
+  ask: async (threadId: string, text: string, attached: Attached | null, page: number, note: string | null) => {
     const about = !attached ? { selection: null, quote: null } : "selection" in attached ? { ...attached, quote: null } : { selection: null, quote: attached };
-    await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, ...about, page });
+    await call(Accepted, "POST", `/threads/${threadId}/messages`, { text, ...about, page, note });
   },
   stop: (threadId: string) => call(Nothing, "POST", `/threads/${threadId}/stop`),
   retryAnswer: (messageId: string) => call(Nothing, "POST", `/messages/${messageId}/retry`),
   selectionImageUrl: (selectionId: string) => `/api/selections/${selectionId}/image`,
+  notes: (bookId: string) => call(z.array(NoteInfo), "GET", `/books/${bookId}/notes`),
+  note: (bookId: string, name: string) => call(Note, "GET", noteUrl(bookId, name)),
+  saveNote: (bookId: string, name: string, note: SaveNote) => call(Note, "PUT", noteUrl(bookId, name), note),
+  renameNote: (bookId: string, name: string, to: string) => call(NoteInfo, "POST", `${noteUrl(bookId, name)}/rename`, { to }),
+  removeNote: (bookId: string, name: string) => call(Nothing, "DELETE", noteUrl(bookId, name)),
+  undoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/undo`, change),
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
 };
 export type Api = typeof api;

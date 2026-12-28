@@ -16,9 +16,16 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
     "@earendil-works/pi-agent-core": "1.11.0",
     "@earendil-works/pi-ai": "1.11.0",
     "@hono/node-server": "2.2.0",
+    "@lezer/highlight": "1.2.5",
     "@streamdown/math": "1.1.0",
     "hono": "5.0.5",
     "katex": "0.19.1",
