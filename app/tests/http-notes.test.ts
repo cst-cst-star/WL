@@ -30,6 +30,9 @@ test("a page is written, read, renamed, taken back and removed over HTTP", async
   expect(await (await send("GET", ARP)).json()).toEqual(made);
   expect(await (await send("POST", `${ARP}/rename`, { to: "ARP" })).json()).toEqual({ name: "ARP", version: made.version });
   expect((await send("POST", "b/notes/ARP/undo", { before: null, after: made.version })).status).toBe(204);
+  expect((await send("POST", "b/notes/ARP/redo", { before: null, after: made.version })).status).toBe(204);
+  expect((await send("POST", "b/notes/ARP/redo", { before: null, after: made.version })).status).toBe(409);
+  expect((await send("POST", "b/notes/ARP/undo", { before: null, after: made.version })).status).toBe(204);
   expect(await (await send("GET", "b/notes")).json()).toEqual([]);
   await send("PUT", ARP, { text: "一", base: null });
   expect((await send("DELETE", ARP)).status).toBe(204);

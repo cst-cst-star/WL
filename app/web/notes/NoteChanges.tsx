@@ -15,11 +15,11 @@ function Row({ change, writing, actions }: { change: Changed; writing: boolean; 
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const state = actions?.pages && stateOf(change, actions.pages);
-  const undo = async () => {
+  const attempt = async (work: NoteActions["undo"] | undefined) => {
     setBusy(true);
     setProblem(null);
     try {
-      await actions?.undo(change);
+      await work?.(change);
     } catch (error) {
       if (!(error instanceof ApiFailure && error.code === "note_changed")) setProblem(messageOf(error));   // that one shows in the state
     }
@@ -29,8 +29,9 @@ function Row({ change, writing, actions }: { change: Changed; writing: boolean; 
     <li>
       {change.before === null ? "新建了笔记" : "改了笔记"} {change.page}
       {actions && <button type="button" className="quiet" onClick={() => actions.show(change, "difference")}>看改动</button>}
-      {!writing && state === "undoable" && <button type="button" className="quiet" disabled={busy} onClick={() => void undo()}>撤销</button>}
+      {!writing && state === "undoable" && <button type="button" className="quiet" disabled={busy} onClick={() => void attempt(actions?.undo)}>撤销</button>}
       {state === "undone" && <span>已撤销</span>}
+      {!writing && state === "undone" && <button type="button" className="quiet" disabled={busy} onClick={() => void attempt(actions?.redo)}>取消撤销</button>}
       {!writing && state === "changed_since" && <span>之后又改过，不能直接撤销</span>}
       {!writing && state === "changed_since" && change.before !== null && <button type="button" className="quiet" onClick={() => actions?.show(change, "before")}>看改之前的内容</button>}
       {problem && <span role="alert" className="problem">{problem}</span>}

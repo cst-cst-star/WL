@@ -27,8 +27,9 @@ export function stateOf({ page, before, after }: Changed, now: NoteInfo[]): "und
 export type NoteActions = {
   pages: NoteInfo[] | null;
   show: (change: Changed, what: "difference" | "before") => void;
-  /** Fails with the reason. */
+  /** Takes a change back, or puts it back again. Both fail with the reason. */
   undo: (change: Changed) => Promise<void>;
+  redo: (change: Changed) => Promise<void>;
 };
 /** Passed by context: every answer needs it, and nothing between it and the workspace does. */
 export const NoteActionsContext = createContext<NoteActions | null>(null);

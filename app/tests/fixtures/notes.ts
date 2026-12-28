@@ -36,6 +36,7 @@ export function fakeNotes(pages: Record<string, string> = {}, files: FileRef[] =
       return Promise.resolve({ name: to, version: note.version });
     }),
     removeNote: vi.fn((_book: string, name: string) => { kept.delete(name); return Promise.resolve(undefined); }),
+    redoNote: vi.fn(() => Promise.resolve(undefined)),
     undoNote: vi.fn((_book: string, name: string) => { kept.delete(name); return Promise.resolve(undefined); }),
   };
   return { api, kept, write };

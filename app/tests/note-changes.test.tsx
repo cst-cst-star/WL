@@ -44,6 +44,11 @@ async function setup(old: string | null, now: string, status: Message["status"] 
     else server.kept.delete(name);
     return Promise.resolve(undefined);
   });
+  server.api.redoNote.mockImplementation((_book?: string, name = "", change?: { before: string | null; after: string }) => {
+    if ((server.kept.get(name)?.version ?? null) !== change?.before) return Promise.reject(new ApiFailure("note_changed", "这一页刚被改过。", false));
+    server.kept.set(name, { name, version: change.after, text: texts.get(change.after) ?? "", files: [] });
+    return Promise.resolve(undefined);
+  });
   const versionText = vi.fn(({ version }: { version: string }) => Promise.resolve(texts.get(version) ?? ""));
   const api = {
     ...server.api, versionText, fileUrl: () => "", blocks: () => Promise.resolve([]), sections: () => Promise.resolve([SECTION]),
@@ -117,4 +122,31 @@ test("a version that is gone says so", async () => {
   versionText.mockRejectedValue(new ApiFailure("not_found", "找不到这个文件。", false));
   await click("看改动");
   await screen.findByText("找不到这个文件。");
+});
+
+test.each([["a change", "旧"], ["a page the AI has made", null]])("%s that was undone can be put back, and undone again", async (_name, old) => {
+  const { kept } = await setup(old, "新");
+  await screen.findByRole("button", { name: "撤销" });
+  await click("撤销");
+  await screen.findByRole("button", { name: "取消撤销" });
+  await click("取消撤销");
+  await screen.findByRole("button", { name: "撤销" });
+  expect(kept.get("ARP")?.text).toBe("新");
+  expect(screen.queryByText("已撤销")).toBeNull();
+});
+
+test("words typed since undoing are kept instead of putting the change back", async () => {
+  const { kept } = await setup("旧", "新");
+  await screen.findByRole("button", { name: "撤销" });
+  await click("撤销");
+  await screen.findByRole("button", { name: "取消撤销" });
+  await click("笔记");
+  await screen.findByRole("list", { name: "全部笔记" });
+  await click("ARP");
+  await waitFor(() => editorIn());
+  type(editorIn(), "我接着写的");
+  await click("取消撤销");
+  await screen.findByText(/之后又改过/);
+  expect(kept.get("ARP")?.text).toBe("旧我接着写的");
+  expect(screen.queryByRole("button", { name: "取消撤销" })).toBeNull();
 });

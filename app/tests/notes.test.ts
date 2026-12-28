@@ -132,3 +132,29 @@ test("a page is found however the case of its name is written", () => {
   notes.undo("b", "ARP", { before: null, after: version });
   expect(notes.list("b")).toEqual([]);
 });
+
+test("an undone change can be put back, unless the page has changed since", () => {
+  const { notes, space } = setup();
+  const before = space.write("notes/ARP.md", "我的").version;
+  const after = space.write("notes/ARP.md", "\uFEFFAI 的\r\n").version;
+  expect(() => notes.redo("b", "ARP", { before, after })).toThrow(code("note_changed"));   // it was not undone
+  notes.undo("b", "ARP", { before, after });
+  notes.redo("b", "ARP", { before, after });
+  expect(notes.read("b", "ARP")).toMatchObject({ text: "\uFEFFAI 的\r\n", version: after });
+  notes.undo("b", "ARP", { before, after });
+  notes.save("b", "ARP", { text: "我的，接着写", base: before });
+  expect(() => notes.redo("b", "ARP", { before, after })).toThrow(code("note_changed"));
+  expect(notes.read("b", "ARP").text).toBe("我的，接着写");
+});
+
+test("a page that went away with an undone change can come back, but not over a new one", () => {
+  const { notes, space } = setup();
+  const after = space.write("notes/网络/ARP.md", "AI 的").version;
+  notes.undo("b", "网络/ARP", { before: null, after });
+  notes.redo("b", "网络/ARP", { before: null, after });
+  expect(notes.read("b", "网络/ARP")).toMatchObject({ text: "AI 的", version: after });
+  notes.undo("b", "网络/ARP", { before: null, after });
+  notes.save("b", "网络/ARP", { text: "我的", base: null });
+  expect(() => notes.redo("b", "网络/ARP", { before: null, after })).toThrow(code("note_changed"));
+  expect(notes.read("b", "网络/ARP").text).toBe("我的");
+});

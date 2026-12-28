@@ -70,10 +70,24 @@ export class NotesService {
     const space = this.#space(bookId);
     const file = fileOf(space, page);
     if (space.current(file)?.version !== after) throw changed();
+    space.freeze(file);   // so that it can be put back
     if (before === null) return space.remove(file);
-    const old = this.#deps.workspaces.version(before);
-    if (!old) throw new WlError("data", "not_found", "找不到改之前的内容。");
-    space.save(file, new TextDecoder("utf-8", { ignoreBOM: true }).decode(old));
+    space.save(file, this.#kept(before));
+  }
+
+  /** Puts back a change that was taken back, but only while the page is still as it was before the change. */
+  redo(bookId: string, page: string, { before, after }: NoteChange): void {
+    const space = this.#space(bookId);
+    const file = findFile(space, page);
+    if ((file ? space.current(file)?.version ?? null : null) !== before) throw changed();
+    space.save(file ?? freeFile(space, page), this.#kept(after));
+  }
+
+  /** The text of a version, with its BOM. */
+  #kept(version: string): string {
+    const content = this.#deps.workspaces.version(version);
+    if (!content) throw new WlError("data", "not_found", "找不到这一页那时的内容。");
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(content);
   }
 
   #space(bookId: string): Workspace { return this.#deps.workspaces.of(this.#deps.library.getBook(bookId).id); }

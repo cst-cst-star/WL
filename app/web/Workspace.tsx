@@ -5,7 +5,7 @@ import { BookSettings } from "./BookSettings.tsx";
 import { Chat, type Record } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { Notes, type NotesHandle } from "./notes/Notes.tsx";
-import { NoteActionsContext, type NoteActions } from "./notes/changes.ts";
+import { NoteActionsContext, type Changed, type NoteActions } from "./notes/changes.ts";
 import { pageNameFor, passageOf, today } from "./notes/passage.ts";
 import { useNotePages } from "./notes/use-note-pages.ts";
 import { openPdf, type PdfSource } from "./pdf.ts";
@@ -43,21 +43,23 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     remember("notes-shown", shown ? "yes" : "no");
     setShowNotes(shown);
   }, []);
+  const revise = useCallback(async ({ page: changed, before, after }: Changed, work: Api["undoNote"]) => {
+    // What was typed since is saved first, and then the server refuses: it would be lost.
+    if (await notes.current?.flush() === false) {
+      toggleNotes(true);
+      throw new ApiFailure("note_unsaved", "笔记里还有没存上的字，先处理好再试。", false);
+    }
+    try { await work(book.id, changed, { before, after }); } finally { await refreshNotes(); }
+  }, [book.id, refreshNotes, toggleNotes]);
   const noteActions = useMemo<NoteActions>(() => ({
     pages: notePages,
     show: (change, what) => {
       toggleNotes(true);
       notes.current?.compare(change, what);
     },
-    undo: async ({ page: changed, before, after }) => {
-      // What was typed since is saved first, and then the server refuses: undoing would take it away.
-      if (await notes.current?.flush() === false) {
-        toggleNotes(true);
-        throw new ApiFailure("note_unsaved", "笔记里还有没存上的字，先处理好再撤销。", false);
-      }
-      try { await api.undoNote(book.id, changed, { before, after }); } finally { await refreshNotes(); }
-    },
-  }), [api, book.id, notePages, refreshNotes, toggleNotes]);
+    undo: (change) => revise(change, api.undoNote),
+    redo: (change) => revise(change, api.redoNote),
+  }), [api, notePages, revise, toggleNotes]);
   const open = sections?.find((section) => section.id === openId) ?? null;
 
   useEffect(() => {

@@ -109,6 +109,7 @@ export const api = {
   renameNote: (bookId: string, name: string, to: string) => call(NoteInfo, "POST", `${noteUrl(bookId, name)}/rename`, { to }),
   removeNote: (bookId: string, name: string) => call(Nothing, "DELETE", noteUrl(bookId, name)),
   versionText: ({ name, version }: FileRef) => call(z.string(), "GET", `/files/${version}/${encodeURIComponent(name)}`, undefined, TIMEOUT_MS, true),
+  redoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/redo`, change),
   undoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/undo`, change),
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
 };

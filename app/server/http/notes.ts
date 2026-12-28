@@ -19,5 +19,9 @@ export function noteRoutes({ notes }: { notes: NotesService }): Hono {
     .post("/books/:id/notes/:name/undo", async (c) => {
       notes.undo(c.req.param("id"), c.req.param("name"), await readBody(c, NoteChange));
       return c.body(null, 204);
+    })
+    .post("/books/:id/notes/:name/redo", async (c) => {
+      notes.redo(c.req.param("id"), c.req.param("name"), await readBody(c, NoteChange));
+      return c.body(null, 204);
     });
 }
