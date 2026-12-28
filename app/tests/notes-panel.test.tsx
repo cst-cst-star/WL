@@ -276,6 +276,7 @@ test("a passage counts as recorded only once it is in the page", async () => {
   const load = fakeNotes({ ARP: "一" }).api.note;
   let arrive: () => void = () => undefined;
   api.note.mockImplementation(async (...args) => { await new Promise<void>((resolve) => { arrive = resolve; }); return load(...args); });
+  await screen.findByRole("button", { name: "重新读取" });
   await click("重新读取");
   let done = false;
   const recording = record("> 引用", "ARP").then(() => { done = true; });

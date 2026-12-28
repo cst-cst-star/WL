@@ -150,3 +150,32 @@ test("words typed since undoing are kept instead of putting the change back", as
   expect(kept.get("ARP")?.text).toBe("旧我接着写的");
   expect(screen.queryByRole("button", { name: "取消撤销" })).toBeNull();
 });
+
+test("the button that shows a change also puts it away, wherever it was closed", async () => {
+  await setup("旧", "新");
+  await click("看改动");
+  await screen.findByRole("region", { name: "ARP 的改动" });
+  expect(screen.queryByRole("button", { name: "看改动" })).toBeNull();
+  await click("取消看改动");
+  expect(screen.queryByRole("region", { name: "ARP 的改动" })).toBeNull();
+  await click("看改动");
+  await click("关闭");
+  expect(screen.getByRole("button", { name: "看改动" })).toBeTruthy();
+  await click("看改动");
+  await click("收起");   // nothing is shown while the notes are hidden
+  await click("看改动");
+  await screen.findByRole("region", { name: "ARP 的改动" });
+  await click("全部");
+  expect(screen.getByRole("button", { name: "看改动" })).toBeTruthy();
+});
+
+test("the page as it was before can be put away the same way", async () => {
+  const { write } = await setup("旧", "新");
+  write("ARP", "又改过");
+  await screen.findByRole("button", { name: "看改之前的内容" }, { timeout: 4000 });
+  await click("看改之前的内容");
+  await screen.findByRole("region", { name: "ARP 改之前的内容" });
+  expect(screen.getByRole("button", { name: "看改动" })).toBeTruthy();
+  await click("取消看改之前的内容");
+  expect(screen.queryByRole("region", { name: "ARP 改之前的内容" })).toBeNull();
+});

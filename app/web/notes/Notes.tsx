@@ -4,22 +4,21 @@ import type { NoteInfo } from "../../shared/contracts.ts";
 import { samePage } from "../../shared/notes.ts";
 import { ApiFailure, messageOf, type Api } from "../api.ts";
 import { recall, remember } from "../remember.ts";
-import type { Changed } from "./changes.ts";
+import type { Shown } from "./changes.ts";
 import { Difference } from "./Difference.tsx";
 import { NotePage, type PageHandle } from "./NotePage.tsx";
 
 export type NotesHandle = {
   /** Saves every open page. False when words are left that could not be saved, or a passage on its way did not arrive. */
   flush(): Promise<boolean>;
-  /** Shows what an answer changed, in place of the page in view. */
-  compare(change: Changed, what: "difference" | "before"): void;
   /** Puts a passage into the page in view, or into the one with this name, which is made when there is none. Fails when it cannot go there. */
   record(passage: string, fallbackPage: string): Promise<void>;
 };
-/** `onOpen` is told the page in view, or null when none is. */
+/** `onOpen` is told the page in view, or null when none is. `compared` is a change of an answer, shown in place of that page. */
 type Props = {
   api: Api; bookId: string; shown: boolean; pages: NoteInfo[] | null; problem?: string | null;
-  onChanged: () => Promise<void>; onOpen: (page: string | null) => void; onHide: () => void; ref?: Ref<NotesHandle>;
+  onChanged: () => Promise<void>; onOpen: (page: string | null) => void; onHide: () => void;
+  compared?: Shown | null; onCompare?: (shown: Shown | null) => void; ref?: Ref<NotesHandle>;
 };
 /** `id` stays when a page is renamed. */
 type Tab = { id: number; name: string };
@@ -36,13 +35,12 @@ function remembered(bookId: string): z.infer<typeof Remembered> {
 }
 
 /** The notes of a book: the pages that are open, and a list of all. */
-export function Notes({ api, bookId, shown, pages, problem: listProblem = null, onChanged, onOpen, onHide, ref }: Props) {
+export function Notes({ api, bookId, shown, pages, problem: listProblem = null, onChanged, onOpen, onHide, compared = null, onCompare, ref }: Props) {
   const [start] = useState(() => remembered(bookId));
   const [tabs, setTabs] = useState<Tab[]>(() => start.open.map((name, id) => ({ id, name })));
   const [active, setActive] = useState<number | null>(() => tabs.find(({ name }) => name === start.active)?.id ?? null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [compared, setCompared] = useState<{ change: Changed; what: "difference" | "before" } | null>(null);
   const nextId = useRef(tabs.length);
   const handles = useRef(new Map<number, PageHandle>());
   /** Passages for pages that are still being read. */
@@ -82,7 +80,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     const id = known?.id ?? nextId.current++;
     if (!known) setTabs((now) => [...now, { id, name }]);
     setActive(id);
-    setCompared(null);
+    onCompare?.(null);
     setAsking(null);
     setProblem(null);
     return id;
@@ -108,9 +106,8 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     await put(open(page), passage);
   };
   useImperativeHandle(ref, () => ({
-    compare: (change, what) => setCompared({ change, what }),
     record: (passage, fallbackPage) => {
-      setCompared(null);
+      onCompare?.(null);
       return track(inView ? put(inView.id, passage) : recordIn(fallbackPage, passage));
     },
     flush: async () => {
@@ -121,7 +118,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       const left = open.find((_, i) => !saved[i]);
       if (left) {
         setActive(left[0]);
-        setCompared(null);
+        onCompare?.(null);
       }
       return !left;
     },
@@ -173,16 +170,16 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         <div role="tablist" aria-label="打开的笔记">
           {tabs.map(({ id, name }) => (
             <span key={id} className="tab" data-active={id === active || undefined}>
-              <button type="button" role="tab" aria-selected={id === active} onClick={() => { setActive(id); setCompared(null); }}>{name}</button>
+              <button type="button" role="tab" aria-selected={id === active} onClick={() => { setActive(id); onCompare?.(null); }}>{name}</button>
               <button type="button" className="quiet" aria-label={`关闭 ${name}`} onClick={() => void close(id)}>×</button>
             </span>
           ))}
         </div>
-        <button type="button" aria-label="新建一页" title="新建一页" onClick={() => { setActive(null); setCompared(null); setAsking({ kind: "new" }); setProblem(null); }}>＋</button>
-        <button type="button" aria-pressed={!inView} onClick={() => { setActive(null); setCompared(null); setAsking(null); setProblem(null); }}>全部</button>
+        <button type="button" aria-label="新建一页" title="新建一页" onClick={() => { setActive(null); onCompare?.(null); setAsking({ kind: "new" }); setProblem(null); }}>＋</button>
+        <button type="button" aria-pressed={!inView} onClick={() => { setActive(null); onCompare?.(null); setAsking(null); setProblem(null); }}>全部</button>
         <button type="button" onClick={onHide}>收起</button>
       </div>
-      {compared && <Difference key={`${compared.what}:${compared.change.before}:${compared.change.after}`} api={api} {...compared} onClose={() => setCompared(null)} />}
+      {compared && <Difference key={`${compared.what}:${compared.change.before}:${compared.change.after}`} api={api} {...compared} onClose={() => onCompare?.(null)} />}
       {!inView && !compared && (
         <div className="note-list">
           {asking?.kind === "new" && <NameForm start="" action="新建" onDone={create} onCancel={() => setAsking(null)} />}

@@ -5,7 +5,7 @@ import { BookSettings } from "./BookSettings.tsx";
 import { Chat, type Record } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { Notes, type NotesHandle } from "./notes/Notes.tsx";
-import { NoteActionsContext, type Changed, type NoteActions } from "./notes/changes.ts";
+import { NoteActionsContext, type Changed, type NoteActions, type Shown } from "./notes/changes.ts";
 import { pageNameFor, passageOf, today } from "./notes/passage.ts";
 import { useNotePages } from "./notes/use-note-pages.ts";
 import { openPdf, type PdfSource } from "./pdf.ts";
@@ -38,6 +38,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [showNotes, setShowNotes] = useState(() => recall("notes-shown") === "yes");
   const [openNote, setOpenNote] = useState<string | null>(null);
   const notes = useRef<NotesHandle>(null);
+  const [compared, setCompared] = useState<Shown | null>(null);
   const { pages: notePages, problem: notesProblem, refresh: refreshNotes } = useNotePages(api, book.id);
   const toggleNotes = useCallback((shown: boolean) => {
     remember("notes-shown", shown ? "yes" : "no");
@@ -53,13 +54,14 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   }, [book.id, refreshNotes, toggleNotes]);
   const noteActions = useMemo<NoteActions>(() => ({
     pages: notePages,
-    show: (change, what) => {
-      toggleNotes(true);
-      notes.current?.compare(change, what);
+    shown: showNotes ? compared : null,
+    show: (shown) => {
+      if (shown) toggleNotes(true);
+      setCompared(shown);
     },
     undo: (change) => revise(change, api.undoNote),
     redo: (change) => revise(change, api.redoNote),
-  }), [api, notePages, revise, toggleNotes]);
+  }), [api, compared, notePages, revise, showNotes, toggleNotes]);
   const open = sections?.find((section) => section.id === openId) ?? null;
 
   useEffect(() => {
@@ -171,7 +173,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
             </div>
           )}
         </section>} />}
-      right={<Notes ref={notes} api={api} bookId={book.id} shown={showNotes} pages={notePages} problem={notesProblem} onChanged={refreshNotes} onOpen={setOpenNote} onHide={() => toggleNotes(false)} />} />
+      right={<Notes ref={notes} api={api} bookId={book.id} shown={showNotes} pages={notePages} problem={notesProblem} onChanged={refreshNotes} onOpen={setOpenNote} onHide={() => toggleNotes(false)} compared={compared} onCompare={setCompared} />} />
     </div></NoteActionsContext>
   );
 }

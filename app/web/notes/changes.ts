@@ -23,10 +23,18 @@ export function stateOf({ page, before, after }: Changed, now: NoteInfo[]): "und
   return version === after ? "undoable" : version === before ? "undone" : "changed_since";
 }
 
+/** A change that is looked at: what it did, or the page as it was before. */
+export type Shown = { change: Changed; what: "difference" | "before" };
+export const sameShown = (a: Shown | null, b: Shown | null): boolean =>
+  a?.what === b?.what && a?.change.page === b?.change.page && a?.change.before === b?.change.before && a?.change.after === b?.change.after;
+
 /** What an answer can do with the notes beside it. `pages` is null until they are known. */
 export type NoteActions = {
   pages: NoteInfo[] | null;
-  show: (change: Changed, what: "difference" | "before") => void;
+  /** The change in view beside the conversation, if any. */
+  shown: Shown | null;
+  /** Shows a change, or with null puts it away. */
+  show: (shown: Shown | null) => void;
   /** Takes a change back, or puts it back again. Both fail with the reason. */
   undo: (change: Changed) => Promise<void>;
   redo: (change: Changed) => Promise<void>;
