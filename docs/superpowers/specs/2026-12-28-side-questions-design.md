@@ -1,6 +1,6 @@
 # WL 侧问设计：问题的树形目录
 
-- **状态：** 待所有者审阅
+- **状态：** 所有者 2026-12-28 已批准
 - **日期：** 2026-12-28
 - **Decision mode:** brainstorm=human, spec=human, plan=human, implement=codex, review=codex
 - **代替：** `2026-12-25-agent-environment-design.md` 第 6 节的“点关闭就从界面上消失”“不做树形界面”，以及 `R-46` 里“换一个侧问就停止旧的回答”
