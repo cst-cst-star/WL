@@ -122,3 +122,11 @@ test.each(["the folder of the book", "the folder of all workspaces"])("%s must n
   expect(space.freeze("a.txt")).toBeNull();
   expect(fs.readFileSync(path.join(reached, "a.txt"), "utf8")).toBe("秘密");
 });
+
+test("a name may be 150 characters long and no longer", () => {
+  const { space } = setup();
+  const name = `${"长".repeat(20)}/${"x".repeat(129)}`;
+  space.write(name, "x");
+  expect(space.list().map((file) => file.name)).toEqual([name]);
+  expect(() => space.write(`${name}x`, "x")).toThrow(code("outside_workspace"));
+});
