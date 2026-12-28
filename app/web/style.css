@@ -157,7 +157,7 @@ blockquote { margin: 0; }
 .prose .figure[aria-pressed="true"] { cursor: zoom-out; }
 .prose .figure[aria-pressed="true"] img { max-width: none; margin: 0; }
 .prose .demo { display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--desk-edge); border-radius: 5px; overflow: hidden; }
-.demo-bar { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.8rem; border-bottom: 1px solid var(--desk-edge); font-size: 0.875rem; }
+.demo-bar { display: flex; align-items: center; gap: 0.6rem; min-height: 2.8rem; padding: 0.35rem 0.8rem; border-bottom: 1px solid var(--desk-edge); font-size: 0.875rem; }
 .demo-title { margin-inline-end: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .demo-bar a { flex: none; }
 .demo > .problem { padding: 0.35rem 0.8rem; }
