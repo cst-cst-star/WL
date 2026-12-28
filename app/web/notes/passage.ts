@@ -1,6 +1,6 @@
 /** What "记到笔记" writes: ordinary Markdown that reads the same in any notes app. */
 
-export type Source = { kind: "book"; title: string; page: number } | { kind: "answer"; section: string; date: string } | { kind: "note"; page: string };
+export type Source = { kind: "book"; title: string; page: number } | { kind: "answer" | "side"; section: string; date: string } | { kind: "note"; page: string };
 
 const MAX_PAGE_NAME = 80;
 /** Windows keeps these for devices, also with something behind a dot. */
@@ -16,6 +16,7 @@ function originOf(source: Source): string {
   switch (source.kind) {
     case "book": return `《${source.title}》第 ${source.page} 页`;
     case "answer": return `AI 回答，${source.section}，${source.date}`;
+    case "side": return `AI 侧问，${source.section}，${source.date}`;
     case "note": return `笔记：${source.page}`;
   }
 }

@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
-import type { FileRef, Message, StudyEvent } from "../shared/contracts.ts";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import type { FileRef, Message, QuestionRow, StudyEvent } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
+import type { Drafts } from "./drafts.ts";
 import { Markdown } from "./Markdown.tsx";
+import { fullWords, QuestionWords } from "./Questions.tsx";
 import { Settings } from "./Settings.tsx";
 import { NoteChanges } from "./notes/NoteChanges.tsx";
 import { Origins, Steps } from "./Steps.tsx";
@@ -27,10 +29,12 @@ export function useThread(api: Api, threadId: string) {
   return { messages, trouble, streaming: messages?.at(-1)?.status === "streaming" };
 }
 
-/** `covered`: something lies over the list, which must then stay where it is. */
-type TalkProps = { api: Api; messages: Message[]; covered?: boolean; onPage: (page: number) => void; onQuote?: (messageId: string, quote: string) => void; children?: ReactNode };
+/** The side questions that started at an answer, and how to open one. */
+export type SideLinks = { of: (answerId: string) => QuestionRow[]; open: (threadId: string) => void };
+/** `covered`: something lies over the list, which must then stay where it is. Each new `show` scrolls to a question. */
+type TalkProps = { api: Api; messages: Message[]; sides: SideLinks; covered?: boolean; show?: { messageId: string } | null; onPage: (page: number) => void; onQuote?: (messageId: string, quote: string) => void; children?: ReactNode };
 
-export function Talk({ api, messages, covered = false, onPage, onQuote, children }: TalkProps) {
+export function Talk({ api, messages, sides, covered = false, show = null, onPage, onQuote, children }: TalkProps) {
   const list = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const lastTop = useRef(0);
@@ -49,6 +53,15 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
     count.current = messages.length;
     follow();
   }, [messages, covered]);
+  // After the one above, so that the end of the list does not take the question away again.
+  useLayoutEffect(() => {
+    const box = list.current;
+    const asked = show && box?.querySelector(`[data-question="${CSS.escape(show.messageId)}"]`);
+    if (!box || !asked) return;
+    following.current = false;
+    box.scrollTop += asked.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    lastTop.current = box.scrollTop;
+  }, [show]);
   const onScroll = () => {
     const box = list.current;
     if (!box) return;
@@ -69,8 +82,8 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
   return (
     <div className="talk" ref={list} onScroll={onScroll} onLoadCapture={follow /* a picture gets its height long after the text around it */} onMouseUp={quote}>
       {messages.map((message, i) => message.role === "user"
-        ? <Asked key={message.id} api={api} message={message} />
-        : <Answer key={message.id} message={message} onPage={onPage}>
+        ? <Asked key={message.id} api={api} message={message} shown={message.id === show?.messageId} />
+        : <Answer key={message.id} message={message} sides={sides} onPage={onPage}>
             {message.error && (
               <div className="answer-end">
                 <p className="problem">{message.error.message}</p>
@@ -85,9 +98,9 @@ export function Talk({ api, messages, covered = false, onPage, onQuote, children
   );
 }
 
-function Asked({ api, message: { text, selection, quote } }: { api: Api; message: Message }) {
+function Asked({ api, message: { id, text, selection, quote }, shown }: { api: Api; message: Message; shown: boolean }) {
   return (
-    <div className="asked">
+    <div className={shown ? "asked shown" : "asked"} data-question={id}>
       {selection && <Picked page={selection.page} text={selection.text} image={selection.hasImage ? api.selectionImageUrl(selection.id) : null} />}
       {quote && <blockquote className="picked">{quote.quote}</blockquote>}
       <p>{text}</p>
@@ -104,7 +117,7 @@ export function Picked({ page, text, image }: { page: number; text: string; imag
   );
 }
 
-function Answer({ message, onPage, children }: { message: Message; onPage: (page: number) => void; children: ReactNode }) {
+function Answer({ message, sides, onPage, children }: { message: Message; sides: SideLinks; onPage: (page: number) => void; children: ReactNode }) {
   const pages = [...new Set(message.citations.map(({ page }) => page))].toSorted((a, b) => a - b);
   return (
     <article className="answer" aria-busy={message.status === "streaming"}>
@@ -116,8 +129,25 @@ function Answer({ message, onPage, children }: { message: Message; onPage: (page
         <p className="sources">出处 {pages.map((page) => <button key={page} type="button" className="quiet" onClick={() => onPage(page)}>第 {page} 页</button>)}</p>
       )}
       <Origins sources={message.sources} usage={message.usage} />
+      <Sides rows={sides.of(message.id)} onOpen={sides.open} />
       {children}
     </article>
+  );
+}
+
+/** The way from an answer to the side questions about it. */
+function Sides({ rows, onOpen }: { rows: QuestionRow[]; onOpen: (threadId: string) => void }) {
+  const [listed, setListed] = useState(false);
+  const [only] = rows;
+  if (!only) return null;
+  const one = rows.length === 1;
+  return (
+    <div className="sides">
+      <button type="button" className="quiet" aria-expanded={one ? undefined : listed} onClick={() => one ? onOpen(only.threadId) : setListed(!listed)}>侧问 {rows.length}</button>
+      {!one && listed && <ul>{rows.map((row) => (
+        <li key={row.threadId}><button type="button" className="quiet" title={fullWords(row)} onClick={() => { setListed(false); onOpen(row.threadId); }}><QuestionWords row={row} /></button></li>
+      ))}</ul>}
+    </div>
   );
 }
 
@@ -144,31 +174,30 @@ export function quoteOf(selected: Selection | null): { messageId: string; quote:
 
 /** `fallback` is asked when nothing was typed; without it, something has to be typed. */
 type Action = { name: string; fallback?: string | undefined; blocked?: boolean; run: (text: string) => Promise<void> };
-export type Draft = { text: string; problem: string | null };
-type ComposerProps = { label: string; placeholder: string; actions: Action[]; streaming: boolean; onStop: () => Promise<void>; draft?: Draft; children?: ReactNode;
+type ComposerProps = { label: string; placeholder: string; actions: Action[]; streaming: boolean; onStop: () => Promise<void>;
+  drafts: Drafts; threadId: string; children?: ReactNode;
   box?: Ref<HTMLTextAreaElement>; /** Whether typing starts here as soon as it is shown. */ focused?: boolean;
 };
 
-/** The question box. Enter runs the last action, which is the main one. A question that was refused stays in the box. */
-export function Composer({ label, placeholder, actions, streaming, onStop, draft, children, box, focused = false }: ComposerProps) {
-  const [text, setText] = useState(draft?.text ?? "");
-  const [problem, setProblem] = useState(draft?.problem ?? null);
+/** The question box. Enter runs the last action, which is the main one. A question that was refused stays in the box, also when the box has gone meanwhile. */
+export function Composer({ label, placeholder, actions, streaming, onStop, drafts, threadId, children, box, focused = false }: ComposerProps) {
+  const { text, problem } = useSyncExternalStore(drafts.subscribe, () => drafts.get(threadId));
   const [busy, setBusy] = useState(false);
   const main = actions.at(-1);
   const possible = (action: Action) => !busy && !action.blocked && !!(text.trim() || action.fallback);
 
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
-    setProblem(null);
-    try { await work(); } catch (error) { setProblem(messageOf(error)); }
+    drafts.change(threadId, { problem: null });
+    try { await work(); } catch (error) { drafts.change(threadId, { problem: messageOf(error) }); }
     setBusy(false);
   };
   const run = (action: Action) => attempt(async () => {
-    setText("");   // at once, so that what is typed next is not taken away when the answer to this comes
+    drafts.change(threadId, { text: "" });   // at once, so that what is typed next is not taken away when the answer to this comes
     try {
       await action.run(text.trim() || (action.fallback ?? ""));
     } catch (error) {
-      setText((typed) => typed ? `${text}\n${typed}` : text);
+      drafts.putBack(threadId, text);
       throw error;
     }
   });
@@ -183,7 +212,7 @@ export function Composer({ label, placeholder, actions, streaming, onStop, draft
     <div className="composer">
       {children}
       {problem && <p role="alert" className="problem">{problem}</p>}
-      <textarea ref={box} autoFocus={focused} aria-label={label} placeholder={placeholder} rows={2} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} />
+      <textarea ref={box} autoFocus={focused} aria-label={label} placeholder={placeholder} rows={2} value={text} onChange={(event) => drafts.change(threadId, { text: event.target.value })} onKeyDown={onKey} />
       <div className="row actions">
         {streaming && <button type="button" onClick={() => void attempt(onStop)}>停止</button>}
         {actions.map((action) => (

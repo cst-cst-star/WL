@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Book } from "../shared/contracts.ts";
 import { api } from "./api.ts";
+import { Drafts } from "./drafts.ts";
 import { Library } from "./Library.tsx";
 import { Settings } from "./Settings.tsx";
 import { Workspace } from "./Workspace.tsx";
@@ -12,6 +13,7 @@ const bookInAddress = () => /^#\/book\/([\w-]+)$/.exec(location.hash)?.[1] ?? nu
 function App() {
   const [bookId, setBookId] = useState(bookInAddress);
   const [book, setBook] = useState<Book | null>(null);
+  const [drafts] = useState(() => new Drafts());
 
   useEffect(() => {
     const follow = () => setBookId(bookInAddress());
@@ -38,7 +40,7 @@ function App() {
     );
   }
   if (book?.id !== bookId) return null;
-  return <Workspace key={book.id} api={api} book={book} onLeave={() => { location.hash = ""; }} />;
+  return <Workspace key={book.id} api={api} book={book} drafts={drafts} onLeave={() => { location.hash = ""; }} />;
 }
 
 const root = document.getElementById("root");
