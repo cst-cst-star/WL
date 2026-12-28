@@ -8,6 +8,7 @@ import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
 import type { ParseQueue } from "../parsing/queue.ts";
+import type { NoteFolderService } from "../notes/folder-service.ts";
 import type { NotesService } from "../notes/service.ts";
 import type { StudyService } from "../study/service.ts";
 import type { ModelClient } from "../tutor/model.ts";
@@ -15,6 +16,7 @@ import { authRoutes } from "./auth.ts";
 import { bookRoutes } from "./books.ts";
 import { fileRoutes } from "./files.ts";
 import { errorResponse } from "./respond.ts";
+import { noteFolderRoutes } from "./note-folder.ts";
 import { noteRoutes } from "./notes.ts";
 import { threadRoutes } from "./threads.ts";
 
@@ -29,7 +31,7 @@ const CONTENT_POLICY = [
   "font-src 'self' data:", "worker-src 'self' blob:", "frame-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
 
-export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; study: StudyService; notes: NotesService; files: Pick<Workspaces, "version">; log: Log; webDir: string };
+export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; study: StudyService; notes: NotesService; folder: NoteFolderService; files: Pick<Workspaces, "version">; log: Log; webDir: string };
 
 export function createApp(deps: Deps): Hono {
   const app = new Hono();
@@ -50,6 +52,7 @@ export function createApp(deps: Deps): Hono {
   app.route("/api", authRoutes(deps));
   app.route("/api", threadRoutes(deps));
   app.route("/api", noteRoutes(deps));
+  app.route("/api", noteFolderRoutes(deps));
   app.route("/api", fileRoutes(deps));
   app.all("/api/*", () => { throw new WlError("data", "not_found", "没有这个接口。"); });
   // Fonts, character maps and decoders PDF.js fetches while drawing; a scanned book cannot be shown without the decoders.

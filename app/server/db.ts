@@ -58,6 +58,11 @@ export const MIGRATIONS = [
   `ALTER TABLE messages ADD COLUMN quoted_id TEXT REFERENCES messages(id);
    ALTER TABLE messages ADD COLUMN quote TEXT;`,
   "ALTER TABLE messages ADD COLUMN open_note TEXT;",
+  `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+   CREATE TABLE note_links (
+     book_id TEXT NOT NULL REFERENCES books(id), page TEXT NOT NULL, path TEXT NOT NULL,
+     version TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (book_id, page)
+   ) STRICT;`,
 ];
 
 export function openDb(file: string): DatabaseSync {

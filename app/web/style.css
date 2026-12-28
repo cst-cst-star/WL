@@ -197,6 +197,18 @@ blockquote { margin: 0; }
 .note-list { overflow: auto; padding: 1rem 1.2rem; display: grid; gap: 0.8rem; align-content: start; }
 .note-list li { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.3rem 0; }
 .note-list li + li { border-top: 1px solid var(--desk); }
+.folder { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
+.folder .hint { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+.listed { display: grid; justify-items: start; min-width: 0; }
+.listed .hint { padding-inline-start: 0.4rem; }
+.listed > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.folder-bar { border-bottom: 1px solid var(--desk); }
+.folder-bar [data-link] { margin-inline-end: auto; min-width: 0; overflow-wrap: anywhere; }
+.folder-form { display: grid; gap: 0.6rem; padding: 0.7rem 1.2rem; }
+.folder-form p { margin: 0; }
+.folder-form label { display: grid; gap: 0.2rem; }
+.note-list .folder-form { padding: 0; }
+.take { display: grid; gap: 0.6rem; }
 .note-list li > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .note-list form { flex: 1; }
 .note-list input { flex: 1; }

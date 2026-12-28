@@ -6,7 +6,11 @@ import { ApiFailure, messageOf, type Api } from "../api.ts";
 import { recall, remember } from "../remember.ts";
 import type { Shown } from "./changes.ts";
 import { Difference } from "./Difference.tsx";
+import { FolderSetting } from "./FolderSetting.tsx";
 import { NotePage, type PageHandle } from "./NotePage.tsx";
+import { SendPage } from "./SendPage.tsx";
+import { TakePage } from "./TakePage.tsx";
+import { LABELS, useFolder } from "./use-folder.ts";
 
 export type NotesHandle = {
   /** Saves every open page. False when words are left that could not be saved, or a passage on its way did not arrive. */
@@ -23,7 +27,7 @@ type Props = {
 /** `id` stays when a page is renamed. */
 type Tab = { id: number; name: string };
 type Waiting = { passage: string; done: () => void; failed: (why: unknown) => void };
-type Asking = { kind: "new" } | { kind: "rename" | "remove"; page: string };
+type Asking = { kind: "new" | "folder" | "take" } | { kind: "rename" | "remove"; page: string };
 
 const Remembered = z.object({ open: z.array(z.string()), active: z.string().nullable() });
 function remembered(bookId: string): z.infer<typeof Remembered> {
@@ -41,6 +45,9 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const [active, setActive] = useState<number | null>(() => tabs.find(({ name }) => name === start.active)?.id ?? null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const { view: folder, problem: folderProblem, refresh: lookInFolder } = useFolder(api, bookId, shown);
+  const [covered, setCovered] = useState(false);
+  const changed = async () => { await Promise.all([onChanged(), lookInFolder()]); };
   const nextId = useRef(tabs.length);
   const handles = useRef(new Map<number, PageHandle>());
   /** Passages for pages that are still being read. */
@@ -101,7 +108,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         if (!(error instanceof ApiFailure && error.code === "note_exists")) throw error;
         page = (await api.notes(bookId)).find((known) => samePage(known.name, name))?.name ?? name;   // made since the last look
       }
-      await onChanged();
+      await changed();
     }
     await put(open(page), passage);
   };
@@ -142,7 +149,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const create = (name: string) => attempt(async () => {
     await api.saveNote(bookId, name, { text: "", base: null });
     open(name);
-    await onChanged();
+    await changed();
   });
   const rename = (page: string, to: string) => attempt(async () => {
     const tab = tabs.find(({ name }) => name === page);
@@ -152,7 +159,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     handle?.renamed(name);
     setTabs((now) => now.map((known) => known.name === page ? { ...known, name } : known));
     setAsking(null);
-    await onChanged();
+    await changed();
   });
   const removePage = (page: string) => attempt(async () => {
     const tab = tabs.find(({ name }) => name === page);
@@ -160,9 +167,22 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     if (tab && await handles.current.get(tab.id)?.flush() === false) return setProblem("这一页还有没存上的字，先处理好再删除。");
     await api.removeNote(bookId, page);
     if (tab) drop(tab.id);
+    await changed();
     setAsking(null);
-    await onChanged();
   });
+
+  const take = async (path: string) => {
+    const { page } = await api.takeNote(bookId, { folder: folder?.folder ?? "", path }).catch((error: unknown) => {
+      void lookInFolder();
+      throw error;
+    });
+    open(page);
+    await changed();
+  };
+  const labelOf = (page: string) => {
+    const link = folder?.links.find((known) => known.page === page);
+    return link ? `${link.path} · ${LABELS[link.state]}` : "只在 WL";
+  };
 
   return (
     <section className="notes" aria-label="笔记" hidden={!shown}>
@@ -182,6 +202,16 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       {compared && <Difference key={`${compared.what}:${compared.change.before}:${compared.change.after}`} api={api} {...compared} onClose={() => onCompare?.(null)} />}
       {!inView && !compared && (
         <div className="note-list">
+          {asking?.kind === "folder" ? <FolderSetting api={api} folder={folder?.folder ?? null} onCancel={() => setAsking(null)} onDone={async () => { await lookInFolder(); setAsking(null); }} />
+            : asking?.kind === "take" ? <TakePage key={folder?.folder} api={api} onTake={take} onCancel={() => setAsking(null)} />
+            : folder && (
+              <div className="folder">
+                <p className="hint">{folder.folder === null ? "还没有设笔记文件夹。设了以后，可以把笔记写到 Obsidian 等软件里。" : `笔记文件夹：${folder.folder}`}</p>
+                <button type="button" onClick={() => { setAsking({ kind: "folder" }); setProblem(null); }}>{folder.folder === null ? "设笔记文件夹" : "更改"}</button>
+                {folder.folder !== null && <button type="button" onClick={() => { setAsking({ kind: "take" }); setProblem(null); }}>从笔记文件夹拿一页</button>}
+              </div>
+            )}
+          {folderProblem && <p role="alert" className="problem">{folderProblem}</p>}
           {asking?.kind === "new" && <NameForm start="" action="新建" onDone={create} onCancel={() => setAsking(null)} />}
           {problem && <p role="alert" className="problem">{problem}</p>}
           {!pages && <p className={listProblem ? "problem" : "hint"}>{listProblem ?? "正在读取笔记"}</p>}
@@ -192,7 +222,10 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
                 <li key={name}>
                   {asking?.kind === "rename" && asking.page === name
                     ? <NameForm start={name} action="改名" onDone={(to) => rename(name, to)} onCancel={() => setAsking(null)} />
-                    : <button type="button" className="quiet" onClick={() => void open(name)}>{name}</button>}
+                    : <span className="listed">
+                        <button type="button" className="quiet" onClick={() => void open(name)}>{name}</button>
+                        {folder?.folder && !folderProblem && <span className="hint">{labelOf(name)}</span>}
+                      </span>}
                   {asking?.kind === "remove" && asking.page === name
                     ? <span className="row"><button type="button" className="danger" onClick={() => void removePage(name)}>确认删除</button><button type="button" onClick={() => setAsking(null)}>不删</button></span>
                     : asking?.kind === "rename" && asking.page === name ? null : <span className="row">
@@ -205,8 +238,10 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
           )}
         </div>
       )}
+      {inView && !compared && <SendPage key={inView.id} api={api} bookId={bookId} page={inView.name} view={folder} problem={folderProblem}
+        save={async () => await handles.current.get(inView.id)?.save() ?? null} onDone={changed} onCover={setCovered} />}
       {tabs.map(({ id, name }) => (
-        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active && !compared} onGone={() => drop(id)} onRecord={(page, passage) => track(recordIn(page, passage))}
+        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active && !compared && !covered} onGone={() => drop(id)} onRecord={(page, passage) => track(recordIn(page, passage))}
           onRead={(problem) => {
             if (problem === null) return void unread.current.delete(id);
             unread.current.set(id, problem);

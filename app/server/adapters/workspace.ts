@@ -1,15 +1,13 @@
 /** The only place the AI can change: one folder per book. The learner's notes lie in it too. */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { FileRef } from "../../shared/contracts.ts";
 import { saving } from "../db.ts";
 import { WlError } from "../errors.ts";
+import { contentOf, follow, hashOf, isSafePart, MAX_BYTES, sizeOf } from "./files.ts";
 
-const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_NAME = 150;
-/** Names Windows gives to devices, or reads as something else than the file they seem to be. Refused everywhere, so that a workspace can be moved. */
-const UNSAFE = /[<>:"|?*\p{Cc}]|[. ]$|^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu;
 
 export interface Workspace {
   readonly folder: string;
@@ -31,7 +29,7 @@ export interface Workspace {
   remove(name: string): void;
 }
 /** Whether a name can be used for a file on every system. */
-export const isSafeName = (name: string): boolean => name.length <= MAX_NAME && name.split(/[/\\]/).every((part) => part && part !== ".." && !UNSAFE.test(part));
+export const isSafeName = (name: string): boolean => name.length <= MAX_NAME && name.split(/[/\\]/).every(isSafePart);
 
 export class Workspaces {
   readonly #root: string;
@@ -188,31 +186,13 @@ class Folder implements Workspace {
     const parts = name.replace(/^\.[/\\]/, "").split(/[/\\]/);
     if (!isSafeName(name.replace(/^\.[/\\]/, ""))) throw refused(name);
     this.#refuseLink();
-    let file = this.folder;
-    for (const [i, part] of parts.entries()) {
-      file = path.join(file, part);
-      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-      if (!stat) return { name: parts.join("/"), file: path.join(this.folder, ...parts) };
-      if (stat.isSymbolicLink() || (i < parts.length - 1 && !stat.isDirectory())) throw refused(name);
-    }
+    const file = follow(this.folder, parts);
+    if (file === null) throw refused(name);
     return { name: parts.join("/"), file };
-  }
-}
-
-/** Asked before reading, so that a huge file is never loaded. */
-const sizeOf = (file: string): number => fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
-
-function contentOf(file: string): Buffer | null {
-  try {
-    return fs.readFileSync(file);
-  } catch (error) {
-    if (["ENOENT", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
-    throw error;
   }
 }
 
 const refused = (name: string) => new WlError("data", "outside_workspace",
   `不能用这个文件名：${JSON.stringify(name.slice(0, 80))}。只能用工作区里的相对路径，例如 arp.html 或 图/arp.html。`);
-const hashOf = (content: Buffer): string => createHash("sha256").update(content).digest("hex");
 const notText = (name: string, cause: unknown) => new WlError("data", "file_not_text", `这个文件不是文字：${name}`, { cause });
 const tooLarge = () => new WlError("data", "file_too_large", "文件超过 2 MB，请写小一些。");

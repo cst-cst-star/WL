@@ -8,7 +8,6 @@ const absolutePath = text.refine((value) => value === undefined || path.isAbsolu
 
 const Env = z.object({
   WL_DATA_DIR: absolutePath,
-  WL_VAULT_DIR: absolutePath,
   WL_MINERU: text,
   WL_PROVIDER: text,
   WL_MODEL: text,
@@ -17,7 +16,6 @@ const Env = z.object({
 export type Config = {
   dataDir: string;
   mineruCommand: string;
-  vaultDir: string | null;
   provider: string;
   model: string | null;
 };
@@ -32,7 +30,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   return {
     dataDir: e.WL_DATA_DIR ?? path.join(os.homedir(), ".wl"),
     mineruCommand: e.WL_MINERU ?? "mineru-kit",
-    vaultDir: e.WL_VAULT_DIR ?? null,
     provider: e.WL_PROVIDER ?? "openai",
     model: e.WL_MODEL ?? null,
   };

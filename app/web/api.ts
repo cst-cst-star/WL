@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, ModelInfo, Note, NoteInfo, ParseProgress, Section, StudyEvent, Thread, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, Section, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote, type TakeNote } from "../shared/contracts.ts";
 
 /** What the next question is about: something picked in the book, or words of an answer. */
 export type Attached = NonNullable<NewSide>;
@@ -109,6 +109,15 @@ export const api = {
   renameNote: (bookId: string, name: string, to: string) => call(NoteInfo, "POST", `${noteUrl(bookId, name)}/rename`, { to }),
   removeNote: (bookId: string, name: string) => call(Nothing, "DELETE", noteUrl(bookId, name)),
   versionText: ({ name, version }: FileRef) => call(z.string(), "GET", `/files/${version}/${encodeURIComponent(name)}`, undefined, TIMEOUT_MS, true),
+  setFolder: (folder: string | null) => call(Nothing, "PUT", "/note-folder", { folder }),
+  /** The notes folder, and how the pages of a book compare with their files there. */
+  folderView: (bookId: string) => call(FolderView, "GET", `/books/${bookId}/note-links`),
+  folderFiles: (words: string) => call(FolderFound, "GET", `/note-folder/files?words=${encodeURIComponent(words)}`),
+  /** Null when there is no such file. */
+  folderFile: (path: string) => call(FolderFile.nullable(), "GET", `/note-folder/file?path=${encodeURIComponent(path)}`),
+  sendNote: (bookId: string, name: string, sent: SendNote) => call(Nothing, "POST", `${noteUrl(bookId, name)}/send`, sent),
+  adoptNote: (bookId: string, name: string, adopted: AdoptNote) => call(Nothing, "POST", `${noteUrl(bookId, name)}/adopt`, adopted),
+  takeNote: (bookId: string, taken: TakeNote) => call(TakenNote, "POST", `/books/${bookId}/notes-taken`, taken),
   redoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/redo`, change),
   undoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/undo`, change),
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),

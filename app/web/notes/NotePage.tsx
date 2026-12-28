@@ -12,6 +12,8 @@ import { passageOf } from "./passage.ts";
 export type PageHandle = {
   /** Saves now. False when words are left that could not be saved. */
   flush(): Promise<boolean>;
+  /** Saves now and tells the version. Null when words are left that could not be saved. */
+  save(): Promise<string | null>;
   unsaved(): boolean;
   renamed(name: string): void;
   /** Puts a passage at the place the learner has chosen. False during a conflict: neither text is the page then. */
@@ -87,7 +89,7 @@ function Editing({ api, bookId, name, pages, shown, onGone, onRecord, ref, note 
   }, []);
   const conflict = state.status === "conflict";
   useImperativeHandle(ref, () => ({
-    flush, unsaved: () => page.current?.unsaved ?? false, renamed: (to) => page.current?.renamed(to),
+    flush, save: async () => await flush() ? page.current?.version ?? null : null, unsaved: () => page.current?.unsaved ?? false, renamed: (to) => page.current?.renamed(to),
     insert: (passage) => {
       const view = editor.current;
       if (!view || conflict) return false;

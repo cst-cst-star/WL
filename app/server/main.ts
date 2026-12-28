@@ -11,7 +11,9 @@ import { WlError } from "./errors.ts";
 import { createApp, PORT } from "./http/app.ts";
 import { LibraryStore } from "./library/store.ts";
 import { consoleLog } from "./log.ts";
+import { NoteFolderService } from "./notes/folder-service.ts";
 import { NotesService } from "./notes/service.ts";
+import { NoteLinks } from "./notes/store.ts";
 import { pageParser } from "./parsing/page-parser.ts";
 import { ParseQueue } from "./parsing/queue.ts";
 import { StudyService } from "./study/service.ts";
@@ -30,12 +32,14 @@ function main(): void {
   const mineru = mineruParser({ command: config.mineruCommand, workDir: path.join(config.dataDir, "tmp") });
   const queue = new ParseQueue({ db, library, parser: pageParser(mineru, (book) => library.bookFile(book.id)), log: consoleLog });
   const workspaces = new Workspaces(path.join(config.dataDir, "workspaces"), path.join(config.dataDir, "file-versions"));
+  const links = new NoteLinks(db);
   const study = new StudyService({
     workspaces,
     store: new StudyStore(db, path.join(config.dataDir, "selections")), library, models, log: consoleLog,
     blocks: (bookId, first, last) => queue.blocks(bookId, first, last),
   });
-  const app = createApp({ library, queue, models, study, notes: new NotesService({ library, workspaces }), files: workspaces, log: consoleLog, webDir });
+  const app = createApp({ library, queue, models, study, notes: new NotesService({ library, workspaces, links }),
+    folder: new NoteFolderService({ library, workspaces, links, dataDir: config.dataDir }), files: workspaces, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {
     queue.start();   // only now: a second WL that could not take the port must not touch the first one's pages
