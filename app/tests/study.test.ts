@@ -160,6 +160,25 @@ test("a fourth answer waits for one of three to end, and can be stopped while it
   expect(asked[3]?.request.turns.at(-1)?.text).toBe("问4");
 });
 
+test("places are handed on in the order of asking, and one that was handed on is still one place", async () => {
+  const { service, section, asked } = await study();
+  const sides = Array.from({ length: 6 }, () => service.openSide(section.id, null));
+  const question = (at: number) => asked[at]?.request.turns.at(-1)?.text;
+  sides.forEach((side, i) => service.send(side.id, ask(`问${i}`)));
+  await settle();
+  asked[0]?.done();
+  await settle();
+  expect(asked).toHaveLength(4);
+  expect(question(3)).toBe("问3");
+  await service.stop(sides[3]?.id ?? "");   // has waited before: stopping it now must not touch those who still wait
+  await settle();
+  expect(asked).toHaveLength(5);
+  expect(question(4)).toBe("问4");
+  asked[1]?.done();
+  await settle();
+  expect(question(5)).toBe("问5");
+});
+
 test("text is saved while it arrives, and what a crash leaves is marked interrupted at the next start", async () => {
   const { service, section, asked, open } = await study({ saveEveryMs: 20 });
   const { id } = service.mainThread(section.id);
