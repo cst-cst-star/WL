@@ -42,6 +42,8 @@ export class OpenPage {
   }
 
   get text(): string { return this.#text; }
+  /** What the learner sees was made from this version; null when the page has yet to be made again. */
+  get version(): string | null { return this.#version; }
   get files(): FileRef[] { return this.#files; }
   /** Counts a save that is on its way: the file may yet become what has been taken back since. */
   get unsaved(): boolean { return (this.#dirty || this.#saving !== null) && this.#state.status !== "gone"; }

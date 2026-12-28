@@ -2,7 +2,7 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { diff } from "@codemirror/merge";
+import { diff, unifiedMergeView } from "@codemirror/merge";
 import { Compartment, EditorState, StateEffect, StateField, Transaction, type Line } from "@codemirror/state";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -60,6 +60,15 @@ export function noteState(text: string, onChange: (text: string) => void, onSele
       if (update.docChanged || update.selectionSet) onSelect?.(update.state.sliceDoc(update.state.selection.main.from, update.state.selection.main.to));
     }),
   ] });
+}
+
+/** Shows what differs between two texts, only to read and to copy from. */
+export function showDifference(parent: HTMLElement, before: string, after: string): EditorView {
+  return new EditorView({ parent, state: EditorState.create({ doc: after, extensions: [
+    EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping,
+    unifiedMergeView({ original: before, mergeControls: false, gutter: false, collapseUnchanged: { margin: 3, minSize: 6 } }),
+    EditorState.phrases.of({ "$ unchanged lines": "$ 行没有变" }),
+  ] }) });
 }
 
 /** Brings the editor to `text` by changing only what differs, so that the cursor stays with the words it was at. */

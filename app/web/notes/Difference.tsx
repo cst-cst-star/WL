@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { unifiedMergeView } from "@codemirror/merge";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
 import { noteFile } from "../../shared/notes.ts";
 import { messageOf, type Api } from "../api.ts";
 import type { Changed } from "./changes.ts";
+import { showDifference } from "./editor.ts";
 
 /** What an answer changed in a page, or the page as it was before that. Both only to look at and to copy from. */
 export function Difference({ api, change, what, onClose }: { api: Pick<Api, "versionText">; change: Changed; what: "difference" | "before"; onClose: () => void }) {
@@ -23,11 +21,7 @@ export function Difference({ api, change, what, onClose }: { api: Pick<Api, "ver
 
   useEffect(() => {
     if (!texts || !place.current || what !== "difference") return;
-    const view = new EditorView({ parent: place.current, state: EditorState.create({ doc: texts.after, extensions: [
-      EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.lineWrapping,
-      unifiedMergeView({ original: texts.before, mergeControls: false, gutter: false, collapseUnchanged: { margin: 3, minSize: 6 } }),
-      EditorState.phrases.of({ "$ unchanged lines": "$ 行没有变" }),
-    ] }) });
+    const view = showDifference(place.current, texts.before, texts.after);
     return () => view.destroy();
   }, [texts, what]);
 
