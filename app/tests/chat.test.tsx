@@ -566,6 +566,27 @@ test("the tree is looked up again while it is shown, and left alone otherwise", 
   }
 });
 
+test("a look that fails after a good one is said, what was read stays, and the next good look clears it", async () => {
+  const questions = vi.fn<Api["questions"]>().mockResolvedValueOnce([]).mockResolvedValueOnce(DEEP)
+    .mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue(DEEP);
+  vi.useFakeTimers();
+  try {
+    setup({ shown: true, talk: DEEP_TALK, questions });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText(/还没有问过/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("alert").textContent).toContain("连不上 WL。");
+    expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("the tree not being there does not touch the conversation", async () => {
   setup({ shown: true, talk: DEEP_TALK, questions: () => Promise.reject(new ApiFailure("offline", "连不上 WL。", true)) });
   await screen.findByText("主线的一段");
