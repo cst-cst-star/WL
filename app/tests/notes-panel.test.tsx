@@ -309,3 +309,18 @@ test("leaving waits for a passage whose page is still being made", async () => {
   expect(await going).toBe(true);
   expect(api.saveNote).toHaveBeenLastCalledWith("b", "ARP", expect.objectContaining({ text: "> 引用\n\n" }));
 });
+
+test("leaving is called off when a passage on its way does not arrive", async () => {
+  const { api, record, flush } = setup({ ARP: "一" });
+  await screen.findByRole("list", { name: "全部笔记" });
+  let fail: () => void = () => undefined;
+  api.note.mockImplementation(() => new Promise((_resolve, reject) => { fail = () => reject(new ApiFailure("offline", "连不上 WL。", true)); }));
+  const recording = record("> 引用", "ARP");
+  const refused = expect(recording).rejects.toThrow("连不上 WL。");
+  await pass(10);
+  const going = flush();
+  fail();
+  await refused;
+  expect(await going).toBe(false);
+  expect(await flush()).toBe(true);   // the reason has been shown: leaving is up to the learner now
+});

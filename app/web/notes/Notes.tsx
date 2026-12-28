@@ -9,7 +9,7 @@ import { Difference } from "./Difference.tsx";
 import { NotePage, type PageHandle } from "./NotePage.tsx";
 
 export type NotesHandle = {
-  /** Saves every open page. False when words are left that could not be saved. */
+  /** Saves every open page. False when words are left that could not be saved, or a passage on its way did not arrive. */
   flush(): Promise<boolean>;
   /** Shows what an answer changed, in place of the page in view. */
   compare(change: Changed, what: "difference" | "before"): void;
@@ -114,7 +114,8 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       return track(inView ? put(inView.id, passage) : recordIn(fallbackPage, passage));
     },
     flush: async () => {
-      await Promise.allSettled(recording.current);
+      const passages = await Promise.allSettled(recording.current);
+      if (passages.some(({ status }) => status === "rejected")) return false;
       const open = [...handles.current];
       const saved = await Promise.all(open.map(([, page]) => page.flush()));
       const left = open.find((_, i) => !saved[i]);
