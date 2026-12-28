@@ -1,5 +1,5 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -68,11 +68,11 @@ export class StudyService {
 
   selectionImage(selectionId: string): Buffer { return this.#deps.store.image(selectionId); }
 
-  send(threadId: string, { text, selection, quote, page }: Question): { userMessageId: string; assistantMessageId: string } {
+  send(threadId: string, { text, selection, quote, page, note = null }: Question): { userMessageId: string; assistantMessageId: string } {
     const thread = this.#idle(threadId);
     const { bookId } = this.#deps.library.getSection(thread.sectionId);
     if (quote) this.#checkQuote(thread.sectionId, quote);
-    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), quote, page);
+    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), quote, page, note);
     this.#publish(threadId, { type: "message", message: this.#deps.store.message(ids.userMessageId) });
     this.#start(thread, ids.assistantMessageId, NOTHING);
     return ids;
@@ -142,7 +142,7 @@ export class StudyService {
   }
 
   #start(thread: Thread, messageId: string, before: Work): void {
-    const running: Running = { thread, messageId, now: NOTHING, before, rounds: 0, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
+    const running: Running = { thread, messageId, now: { ...NOTHING, steps: changesIn(before) }, before, rounds: 0, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
     this.#running.set(thread.id, running);
     this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
     running.ended = this.#answer(running);
@@ -170,7 +170,7 @@ export class StudyService {
     this.#deps.log("answer", {
       kind: thread.kind, outcome: ending.status, code: ending.error?.code ?? null, ms: Math.round(performance.now() - began), first_ms: first,
       input: running.now.usage?.input ?? null, cached: running.now.usage?.cached ?? null, output: running.now.usage?.output ?? null,
-      rounds: running.rounds, tools: running.now.steps.filter((step) => step.kind !== "web").length,
+      rounds: running.rounds, tools: running.now.steps.slice(changesIn(running.before).length).filter((step) => step.kind !== "web").length,
     });
   }
 
@@ -198,7 +198,10 @@ export class StudyService {
       this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
     };
     const request = this.#requestOf(running, {
-      step: (step) => report({ steps: [...running.now.steps, step] }),
+      step: (step) => {
+        report({ steps: [...running.now.steps, step] });
+        if (step.kind === "write" && step.change) this.#save(running);   // the file has changed already: a crash must not part it from the way back
+      },
       file: (file) => report({ files: withFile(running.now.files, file) }),
     });
     try {
@@ -254,7 +257,7 @@ export class StudyService {
     const picked = (selection: NonNullable<Message["selection"]>) => store.picked(selection.id, selection.id === pictured?.id);
     const past = ({ role, text, selection, quote }: Message): PastTurn => ({ role, text, picked: selection && picked(selection), quote: quote?.quote ?? null });
     const tools = toolbox({
-      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id) },
+      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id), note: store.openNote(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
       ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
         title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.id !== messageId && message.text.trim()),
@@ -327,6 +330,9 @@ export class StudyService {
 
 const stopped = () => new WlError("logic", "stopped", "已停止。");
 const longer = ({ now, before }: Running): Work =>
-  now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now : before;
+  now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now
+    : { ...before, steps: [...before.steps, ...changesIn(now).slice(changesIn(before).length)] };
+/** Notes stay changed when an answer is tried again, so these steps outlive the attempt that made them. */
+const changesIn = ({ steps }: Work): Step[] => steps.filter((step) => step.kind === "write" && step.change);
 
 const withFile = (files: FileRef[], file: FileRef): FileRef[] => [...files.filter(({ name }) => name !== file.name), file];

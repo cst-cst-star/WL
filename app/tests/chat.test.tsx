@@ -32,9 +32,10 @@ function setup({ talk = {}, attached = null, ...replace }: { talk?: Record<strin
   };
   const onAttach = vi.fn();
   const onPage = vi.fn();
-  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} attached={now} onAttach={onAttach} onPage={onPage} />;
+  const onRecord = vi.fn(() => Promise.resolve(true));
+  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} note="ARP" attached={now} onAttach={onAttach} onPage={onPage} onRecord={onRecord} />;
   const { rerender } = render(view(attached));
-  return { api, onAttach, onPage, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
+  return { api, onAttach, onPage, onRecord, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
 }
 const box = () => screen.findByLabelText<HTMLTextAreaElement>("你的问题");
 
@@ -142,7 +143,7 @@ test("Enter sends, Shift+Enter does not, and neither does Enter that confirms a 
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
   expect(api.ask).not.toHaveBeenCalled();
   await userEvent.type(input, "{Enter}");
-  expect(api.ask).toHaveBeenCalledWith("main", "为什么\n呢", null, 7);
+  expect(api.ask).toHaveBeenCalledWith("main", "为什么\n呢", null, 7, "ARP");
   await waitFor(() => expect(input.value).toBe(""));
 });
 
@@ -159,12 +160,12 @@ test("a selection can go to the main conversation or become a side question, als
   await box();
   expect(screen.getByText("间接寻址")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "问主对话" }));
-  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", { selection: PICKED }, 7);
+  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", { selection: PICKED }, 7, "ARP");
   await waitFor(() => expect(onAttach).toHaveBeenCalledWith(null));
   await userEvent.type(await box(), "它是什么");
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
   expect(api.openSide).toHaveBeenCalledWith("s", { selection: PICKED });
-  await waitFor(() => expect(api.ask).toHaveBeenLastCalledWith("side", "它是什么", null, 7));
+  await waitFor(() => expect(api.ask).toHaveBeenLastCalledWith("side", "它是什么", null, 7, "ARP"));
   await screen.findByRole("dialog", { name: "侧问" });
 });
 
@@ -177,7 +178,7 @@ test("a side question that could not be sent is not opened twice when sent again
   const dialog = await screen.findByRole("dialog", { name: "侧问" });
   expect(within(dialog).getByLabelText<HTMLTextAreaElement>("追问").value).toBe("它是什么");
   await userEvent.click(within(dialog).getByRole("button", { name: "发送" }));
-  expect(ask).toHaveBeenLastCalledWith("side", "它是什么", null, 7);
+  expect(ask).toHaveBeenLastCalledWith("side", "它是什么", null, 7, "ARP");
   expect(api.openSide).toHaveBeenCalledTimes(1);
 });
 
@@ -194,7 +195,7 @@ test("words of an answer can go to the main conversation or start a side questio
   expect(onAttach).toHaveBeenCalledWith(quote);
   attach(quote);
   await userEvent.click(screen.getByRole("button", { name: "问主对话" }));
-  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", quote, 7);
+  expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", quote, 7, "ARP");
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
   expect(api.openSide).toHaveBeenCalledWith("s", quote);
 });
@@ -207,6 +208,19 @@ test("words marked across a page leave its buttons out", () => {
   expect(quoteOf(selected)?.quote.replace(/\s+/g, " ").replace("前文后文", "前文 后文")).toBe("前文 后文");
 });
 
+test("a paragraph marked with three clicks counts, although the mark then ends where the next thing begins", () => {
+  const { container } = render(<div><div data-answer="m"><p>前文</p><p>最后一段</p></div><p id="next">约 100 token</p></div>);
+  const range = document.createRange();
+  range.setStart(container.querySelectorAll("p")[1]!.firstChild!, 0);
+  range.setEnd(container.querySelector("#next")!, 0);
+  const selected = getSelection();
+  selected?.removeAllRanges();
+  selected?.addRange(range);
+  expect(quoteOf(selected)).toEqual({ messageId: "m", quote: "最后一段" });
+  range.setEnd(container.querySelector("#next")!.firstChild!, 2);
+  expect(quoteOf(selected)).toBeNull();
+});
+
 test("without anything picked, a question can go either way too, but has to be typed", async () => {
   const { api } = setup({ openSide: vi.fn(() => Promise.resolve({ ...SIDE, origin: null })) });
   const input = await box();
@@ -216,10 +230,10 @@ test("without anything picked, a question can go either way too, but has to be t
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
   const dialog = await screen.findByRole("dialog", { name: "侧问" });
   expect(api.openSide).toHaveBeenCalledWith("s", null);
-  expect(api.ask).toHaveBeenLastCalledWith("side", "随便问问", null, 7);
+  expect(api.ask).toHaveBeenLastCalledWith("side", "随便问问", null, 7, "ARP");
   expect(dialog.querySelector(".side-origin")).toBeNull();
   await userEvent.type(input, "主线{Enter}");
-  expect(api.ask).toHaveBeenLastCalledWith("main", "主线", null, 7);
+  expect(api.ask).toHaveBeenLastCalledWith("main", "主线", null, 7, "ARP");
 });
 
 test("a side question can be asked while the main answer is being written, with nothing picked", async () => {
@@ -293,7 +307,7 @@ test("a side question lies over the main conversation, which goes on underneath 
   expect(list.scrollTop).toBe(460);
   tell("side", { type: "message", message: message("side", 1, "侧面回答") });
   await userEvent.type(within(dialog).getByLabelText("追问"), "再说说{Enter}");
-  expect(api.ask).toHaveBeenLastCalledWith("side", "再说说", null, 7);
+  expect(api.ask).toHaveBeenLastCalledWith("side", "再说说", null, 7, "ARP");
   await userEvent.click(within(dialog).getByRole("button", { name: "关闭侧问" }));
   tell("main", { type: "delta", messageId: "main-1", text: "丙" });
   expect(list.scrollTop).toBe(460);
@@ -358,4 +372,38 @@ test("a picture that arrives late keeps the end in view, but only for someone wh
   height = 1900;
   fireEvent.load(picture);
   expect(list.scrollTop).toBe(300);
+});
+
+test("what is marked in the book or in an answer can go into the notes, and is unmarked once it is there", async () => {
+  const { attach, onAttach, onRecord } = setup({ attached: { selection: PICKED } });
+  await box();
+  onRecord.mockResolvedValueOnce(false);
+  await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith(PICKED.text, PICKED.page);
+  expect(onAttach).not.toHaveBeenCalled();   // it did not get there
+  await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  await waitFor(() => expect(onAttach).toHaveBeenCalledWith(null));
+  attach({ messageId: "main-1", quote: "两次访存" });
+  await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith("两次访存", null);
+});
+
+test("a picture without words cannot go into the notes, and the reason is there", async () => {
+  setup({ attached: { selection: { ...PICKED, text: "", image: "data:image/png;base64,AAAA" } } });
+  await box();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "记到笔记" }).disabled).toBe(true);
+  expect(screen.getByText(/这里没有识别出文字/)).toBeTruthy();
+});
+
+test("words marked in a side answer can go into the notes without touching what is marked below", async () => {
+  const { onRecord, onAttach } = setup({ attached: { selection: PICKED }, talk: { side: [message("side", 0, "它是什么"), message("side", 1, "侧面回答")] } });
+  const dialog = await openSide();
+  const answer = await within(dialog).findByText("侧面回答");
+  onAttach.mockClear();
+  getSelection()?.selectAllChildren(answer);
+  fireEvent.mouseUp(answer);
+  await userEvent.click(within(dialog).getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith("侧面回答", null);
+  await waitFor(() => expect(within(dialog).queryByRole("button", { name: "记到笔记" })).toBeNull());
+  expect(onAttach).not.toHaveBeenCalled();
 });

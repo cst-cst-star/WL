@@ -4,10 +4,11 @@ import { versionUrl } from "./api.ts";
 
 /** What the AI did for one answer, in order. */
 export function Steps({ steps, files, onPage }: { steps: Step[]; files: FileRef[]; onPage: (page: number) => void }) {
-  if (!steps.length) return null;
+  const others = steps.filter((step) => step.kind !== "write" || !step.change);   // changed notes are listed with what can be done about them
+  if (!others.length) return null;
   return (
     <ul className="steps" aria-label="AI 做了什么">
-      {steps.map((step, i) => <li key={i}>{describe(step, files, onPage)}{step.failed && "（没成功）"}</li>)}
+      {others.map((step, i) => <li key={i}>{describe(step, files, onPage)}{step.failed && "（没成功）"}</li>)}
     </ul>
   );
 }

@@ -5,6 +5,7 @@ import type { Book, ParseProgress, Section, StudyEvent } from "../shared/contrac
 import { ApiFailure, type Api } from "../web/api.ts";
 import type { PdfSource } from "../web/pdf.ts";
 import { Workspace } from "../web/Workspace.tsx";
+import { editorIn, fakeNotes, textIn, type } from "./fixtures/notes.ts";
 
 const pdf: PdfSource = {
   pageCount: 3, size: () => Promise.resolve({ width: 600, height: 800 }), render: () => Promise.resolve(), textLayer: () => Promise.resolve(),
@@ -18,14 +19,15 @@ const SECTION: Section = { id: "s", bookId: "b", title: "4.2 寻址方式", leve
 function setup(change: Partial<ParseProgress> = {}, replace: Partial<Api> = {}) {
   const progress: ParseProgress = { done: 3, failed: 0, total: 3, running: false, problem: null, failure: null, pages: ["done", "done", "done"], ...change };
   const calls = { openSection: vi.fn(() => Promise.resolve(undefined)), resume: vi.fn(() => Promise.resolve(undefined)) };
+  const onLeave = vi.fn();
   const api = {
-    ...calls, fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]),
+    ...calls, notes: () => Promise.resolve([]), fileUrl: () => "", progress: () => Promise.resolve(progress), sections: () => Promise.resolve([SECTION]), blocks: () => Promise.resolve([]),
     threads: () => Promise.resolve({ main: { id: "t", sectionId: "s", kind: "main", origin: null } }),
     events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [] }))); return () => {}; },
     ...replace,
   } as unknown as Api;
-  render(<Workspace api={api} book={BOOK} onLeave={() => {}} />);
-  return calls;
+  render(<Workspace api={api} book={BOOK} onLeave={onLeave} />);
+  return { ...calls, onLeave };
 }
 
 beforeEach(() => {
@@ -171,4 +173,64 @@ test("words marked in an answer do not come along to another section", async () 
   fireEvent.click(await screen.findByRole("button", { name: /4\.3 指令/ }));
   await screen.findByRole("heading", { name: "4.3 指令" });
   expect(screen.queryByRole("button", { name: "取消选中" })).toBeNull();
+});
+
+test("opening and closing the notes leaves the book and the conversation as they are", async () => {
+  const ask = vi.fn(() => Promise.resolve(undefined));
+  setup({}, { ...fakeNotes({ ARP: "一" }).api, ask });
+  fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));
+  const box = await screen.findByLabelText<HTMLTextAreaElement>("你的问题");
+  const page = await screen.findByRole("group", { name: "第 1 页" });
+  fireEvent.change(box, { target: { value: "打了一半" } });
+  fireEvent.click(screen.getByRole("button", { name: "笔记" }));
+  fireEvent.click(await screen.findByRole("button", { name: "ARP" }));
+  await waitFor(() => editorIn());
+  expect(screen.getByLabelText("你的问题")).toBe(box);
+  expect(screen.getByRole("group", { name: "第 1 页" })).toBe(page);
+  const askNow = async () => { await act(async () => { fireEvent.click(screen.getByRole("button", { name: "问主对话" })); await Promise.resolve(); }); };
+  await askNow();
+  expect(ask).toHaveBeenLastCalledWith("t", "打了一半", null, expect.any(Number), "ARP");
+  fireEvent.click(screen.getByRole("button", { name: "收起" }));
+  expect(screen.getByLabelText("你的问题")).toBe(box);
+  fireEvent.change(box, { target: { value: "再问" } });
+  await askNow();
+  expect(ask).toHaveBeenLastCalledWith("t", "再问", null, expect.any(Number), null);
+});
+
+test("going back to the shelf waits until the notes are saved, and stays when they cannot be", async () => {
+  const { api, kept } = fakeNotes({ ARP: "一" });
+  const { onLeave } = setup({}, api);
+  fireEvent.click(await screen.findByRole("button", { name: "笔记" }));
+  fireEvent.click(await screen.findByRole("button", { name: "ARP" }));
+  await waitFor(() => editorIn());
+  api.saveNote.mockImplementationOnce(() => Promise.reject(new ApiFailure("offline", "连不上 WL。", true)));
+  type(editorIn(), "加");
+  fireEvent.click(screen.getByRole("button", { name: "书架" }));
+  await screen.findByText("连不上 WL。");
+  expect(onLeave).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "书架" }));
+  await waitFor(() => expect(onLeave).toHaveBeenCalled());
+  expect(kept.get("ARP")?.text).toBe("一加");
+});
+
+test("a passage from the book says which page it is from, and opens the notes", async () => {
+  const { api, kept } = fakeNotes();
+  const blocks = vi.fn<Api["blocks"]>(() => Promise.resolve([{ id: "x", bookId: "b", page: 1, order: 0, type: "text", text: "ARP 用于解析。", bbox: [0.1, 0.1, 0.5, 0.5], parser: "p" }]));
+  setup({}, { ...api, blocks });
+  const page = await screen.findByRole("group", { name: "第 1 页" });
+  const at = (x: number, y: number) => ({ clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true });
+  fireEvent.pointerDown(page, at(50, 50));
+  fireEvent.pointerMove(page, at(700, 700));
+  fireEvent.pointerUp(page, at(700, 700));
+  await screen.findByText("ARP 用于解析。");
+  fireEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  await waitFor(() => expect(textIn(editorIn())).toBe("> ARP 用于解析。\n> （《书》第 1 页）\n\n"));
+  expect([...kept.keys()]).toEqual(["书"]);
+  await waitFor(() => expect(screen.queryByText(/选中了第 1 页的内容/)).toBeNull());
+});
+
+test("the width chosen before there were notes still holds", async () => {
+  localStorage.setItem("wl:split", "40");
+  setup();
+  expect((await screen.findByRole("separator", { name: "调整两栏宽度" })).getAttribute("aria-valuenow")).toBe("40");
 });

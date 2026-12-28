@@ -7,6 +7,7 @@ import { Workspaces } from "../server/adapters/workspace.ts";
 import { openDb } from "../server/db.ts";
 import { createApp } from "../server/http/app.ts";
 import { LibraryStore } from "../server/library/store.ts";
+import { NotesService } from "../server/notes/service.ts";
 import { ParseQueue } from "../server/parsing/queue.ts";
 import { StudyService } from "../server/study/service.ts";
 import { StudyStore } from "../server/study/store.ts";
@@ -28,7 +29,7 @@ function start(dir: string) {
   const workspaces = new Workspaces(path.join(dir, "workspaces"), path.join(dir, "file-versions"));
   const models = piClient({ accountFile: path.join(dir, "account.json"), provider: "openai", model: null, log });
   const study = new StudyService({ store: new StudyStore(db, path.join(dir, "selections")), library, models, log, workspaces, blocks: (id, first, last) => queue.blocks(id, first, last) });
-  const app = createApp({ library, queue, models, study, files: workspaces, log, webDir: dir });
+  const app = createApp({ library, queue, models, study, notes: new NotesService({ library, workspaces }), files: workspaces, log, webDir: dir });
   const send = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
     const response = await app.request(`/api${url}`, { method, headers: { host: "127.0.0.1:4870", ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
     expect(response.ok, `${method} ${url}: ${response.status}`).toBe(true);
@@ -65,7 +66,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
   await vi.waitFor(() => expect(wl.queue.blocks(book.id, 1, 2)).toHaveLength(2));
   const { main } = await wl.send<{ main: Thread }>("GET", `/sections/${section?.id}/threads`);
 
-  await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1 });
+  await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1, note: "ARP" });
   const first = await wl.answered(main.id);
   expect(first).toMatchObject({
     text: "主线回答\n\n![过程](arp.html)", sources: [{ url: "https://example.org/arp" }], files: [{ name: "arp.html" }], usage: { input: 180, cached: 120, output: 21 },

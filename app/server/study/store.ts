@@ -79,13 +79,13 @@ export class StudyStore {
   }
 
   /** Stores a question together with the empty answer that is about to be written. */
-  addQuestion(threadId: string, text: string, selectionId: string | null, quote: Quote | null, page: number | null): { userMessageId: string; assistantMessageId: string } {
+  addQuestion(threadId: string, text: string, selectionId: string | null, quote: Quote | null, page: number | null, note: string | null): { userMessageId: string; assistantMessageId: string } {
     const ids = { userMessageId: randomUUID(), assistantMessageId: randomUUID() };
     write(() => transaction(this.#db, () => {
       const next = Number(this.#db.prepare("SELECT COALESCE(MAX(ord) + 1, 0) AS next FROM messages WHERE thread_id = ?").get(threadId)?.next);
-      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, quoted_id, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, quote?.messageId ?? null, quote?.quote ?? null);
-      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null);
+      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, open_note, quoted_id, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, note, quote?.messageId ?? null, quote?.quote ?? null);
+      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null, null);
     }));
     return ids;
   }
@@ -93,6 +93,11 @@ export class StudyStore {
   /** The page of the book that was in view when a question was asked. */
   viewedPage(messageId: string): number | null {
     return z.number().nullable().parse(this.#db.prepare("SELECT page FROM messages WHERE id = ?").get(messageId)?.page ?? null);
+  }
+
+  /** The page of notes that was open then. */
+  openNote(messageId: string): string | null {
+    return z.string().nullable().parse(this.#db.prepare("SELECT open_note FROM messages WHERE id = ?").get(messageId)?.open_note ?? null);
   }
 
   update(messageId: string, { text, status, error, citations, steps, sources, files, usage }: Ending): void {

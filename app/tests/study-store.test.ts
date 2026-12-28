@@ -37,6 +37,7 @@ test("an older database keeps its conversations and gains the setting", () => {
     { text: "地址解析协议（p.2）。", status: "done", citations: [{ ref: "b1", page: 2 }], steps: [], usage: null },
   ]);
   expect(store.thread("side").origin).toEqual({ messageId: "a", quote: "地址解析" });
+  expect([store.viewedPage("q"), store.openNote("q")]).toEqual([null, null]);
   expect(store.setting("b")).toEqual({ text: PRESET, webSearch: true });
 });
 
@@ -50,7 +51,7 @@ test("an emptied setting stays empty, and belongs to one book", () => {
 
 test("steps, sources, files and usage come back as they were stored, and so does the page in view", () => {
   const store = open();
-  const { userMessageId, assistantMessageId } = store.addQuestion("main", "再讲讲", null, null, 7);
+  const { userMessageId, assistantMessageId } = store.addQuestion("main", "再讲讲", null, null, 7, "ARP");
   const ending = {
     text: "好", status: "done" as const, error: null, citations: [],
     steps: [{ kind: "pages" as const, from: 1, to: 2, failed: false }, { kind: "web" as const, query: "ARP", url: null, failed: false }],
@@ -59,14 +60,29 @@ test("steps, sources, files and usage come back as they were stored, and so does
   };
   store.update(assistantMessageId, ending);
   expect(store.message(assistantMessageId)).toMatchObject(ending);
-  expect(store.viewedPage(userMessageId)).toBe(7);
-  expect(store.viewedPage("q")).toBeNull();
+  expect([store.viewedPage(userMessageId), store.openNote(userMessageId)]).toEqual([7, "ARP"]);
 });
 
 test("past conversations are listed in the order they began, without the ones never asked", () => {
   const store = open();
   store.addThread("s2", "main", null);
-  store.addQuestion(store.addThread("other", "main", null).id, "别的书的问题", null, null, null);
+  store.addQuestion(store.addThread("other", "main", null).id, "别的书的问题", null, null, null, null);
   expect(store.pastConversations("b").map(({ thread, sectionTitle, messages }) => [thread.id, sectionTitle, messages.length]))
     .toEqual([["main", "第一节", 2], ["side", "第一节", 1]]);
+});
+
+test("a database of version 7 keeps what its messages were about", () => {
+  const file = path.join(tempDir(), "wl.db");
+  const old = new DatabaseSync(file);
+  for (const sql of MIGRATIONS.slice(0, 7)) old.exec(sql);
+  old.exec(`PRAGMA user_version = 7;
+    INSERT INTO books (id, title, path, sha256, page_count, kind, added_at) VALUES ('b', '网络', '/b.pdf', 'x', 9, 'text', '2026');
+    INSERT INTO sections VALUES ('s', 'b', '第一节', 1, 0, 1, 3, 'outline');
+    INSERT INTO threads (id, section_id, kind, ord) VALUES ('main', 's', 'main', 0);
+    INSERT INTO messages (id, thread_id, ord, role, text, status, steps) VALUES ('a', 'main', 0, 'assistant', '答', 'done', '[{"kind":"write","name":"arp.html","failed":false}]');
+    INSERT INTO messages (id, thread_id, ord, role, text, status, page, quoted_id, quote) VALUES ('q', 'main', 1, 'user', '问', 'done', 7, 'a', '答');`);
+  old.close();
+  const store = open(file);
+  expect(store.messages("main")).toMatchObject([{ text: "答", steps: [{ kind: "write", name: "arp.html", failed: false }] }, { text: "问", quote: { messageId: "a", quote: "答" } }]);
+  expect([store.viewedPage("q"), store.openNote("q")]).toEqual([7, null]);
 });

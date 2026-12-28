@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
 import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
 import { BookSettings } from "./BookSettings.tsx";
-import { Chat } from "./Chat.tsx";
+import { Chat, type Record } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
+import { Notes, type NotesHandle } from "./notes/Notes.tsx";
+import { NoteActionsContext, type Changed, type NoteActions, type Shown } from "./notes/changes.ts";
+import { pageNameFor, passageOf, today } from "./notes/passage.ts";
+import { useNotePages } from "./notes/use-note-pages.ts";
 import { openPdf, type PdfSource } from "./pdf.ts";
 import { Reader } from "./Reader.tsx";
 import { SelectionCard } from "./SelectionCard.tsx";
@@ -12,7 +16,7 @@ import { recall, remember } from "./remember.ts";
 const POLL_MS = 2000;
 const MAX_MISSES = 10;
 
-/** One open book: the page on the left, the study panel on the right. */
+/** One open book: the page on the left, the study panel beside it, and the notes on the right when they are wanted. */
 export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeave: () => void }) {
   const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -31,6 +35,33 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [attached, setAttached] = useState<Attached | null>(null);
   const selection = attached && "selection" in attached ? attached.selection : null;
   const { progress, trouble, refresh } = useProgress(api, book.id);
+  const [showNotes, setShowNotes] = useState(() => recall("notes-shown") === "yes");
+  const [openNote, setOpenNote] = useState<string | null>(null);
+  const notes = useRef<NotesHandle>(null);
+  const [compared, setCompared] = useState<Shown | null>(null);
+  const { pages: notePages, problem: notesProblem, refresh: refreshNotes } = useNotePages(api, book.id);
+  const toggleNotes = useCallback((shown: boolean) => {
+    remember("notes-shown", shown ? "yes" : "no");
+    setShowNotes(shown);
+  }, []);
+  const revise = useCallback(async ({ page: changed, before, after }: Changed, work: Api["undoNote"]) => {
+    // What was typed since is saved first, and then the server refuses: it would be lost.
+    if (await notes.current?.flush() === false) {
+      toggleNotes(true);
+      throw new ApiFailure("note_unsaved", "笔记里还有没存上的字，先处理好再试。", false);
+    }
+    try { await work(book.id, changed, { before, after }); } finally { await refreshNotes(); }
+  }, [book.id, refreshNotes, toggleNotes]);
+  const noteActions = useMemo<NoteActions>(() => ({
+    pages: notePages,
+    shown: showNotes ? compared : null,
+    show: (shown) => {
+      if (shown) toggleNotes(true);
+      setCompared(shown);
+    },
+    undo: (change) => revise(change, api.undoNote),
+    redo: (change) => revise(change, api.redoNote),
+  }), [api, compared, notePages, revise, showNotes, toggleNotes]);
   const open = sections?.find((section) => section.id === openId) ?? null;
 
   useEffect(() => {
@@ -72,20 +103,42 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     setAttached(now);
     if (now) setShowContents(false);
   };
+  const recording = useRef(false);
+  const record: Record = async (text, from) => {
+    if (recording.current) return false;   // a second click while the page is being read
+    recording.current = true;
+    toggleNotes(true);
+    const section = open?.title ?? book.title;
+    const passage = passageOf(text, from === null ? { kind: "answer", section, date: today() } : { kind: "book", title: book.title, page: from });
+    try {
+      await notes.current?.record(passage, pageNameFor(section));
+      setProblem(null);
+      return true;
+    } catch (error) {
+      setProblem(messageOf(error));
+      return false;
+    } finally {
+      recording.current = false;
+    }
+  };
+  const leave = async () => {
+    if (await notes.current?.flush() === false) toggleNotes(true);   // words are left that could not be saved
+    else onLeave();
+  };
   const onPageChange = (n: number) => {
     remember(`page:${book.id}`, String(n));
     setPage(n);
   };
 
   return (
-    <div className="workspace">
+    <NoteActionsContext value={noteActions}><div className="workspace">
       <header className="top">
-        <button type="button" onClick={onLeave}>书架</button>
+        <button type="button" onClick={() => void leave()}>书架</button>
         <strong className="book-title">{book.title}</strong>
         <ParseStatus progress={progress} trouble={trouble} onReconnect={refresh} onResume={() => act(api.resume(book.id))} />
       </header>
       {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
-      <Split left={pdf
+      <Split name="split-notes" label="调整笔记的宽度" start={70} closed={!showNotes} left={<Split name="split" label="调整两栏宽度" start={58} left={pdf
         ? <Reader book={book} pdf={pdf} progress={progress} selection={selection} target={target} loadBlocks={loadBlocks}
             onSelect={(picked) => attach(picked && { selection: picked })} onPageChange={onPageChange} onRetry={(n) => act(api.retryPage(book.id, n))} />
         : <section className="reader"><p className="opening">{problem ? "" : "正在打开教材"}</p></section>}
@@ -96,6 +149,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
             <div className="row">
               <button type="button" aria-expanded={showSettings} onClick={() => showSettings ? closeSettings() : setSettings("shown")}>设定</button>
               <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
+              <button type="button" aria-expanded={showNotes} onClick={() => toggleNotes(!showNotes)}>笔记</button>
             </div>
           </div>
           {settings && <div hidden={!showSettings}><BookSettings api={api} bookId={book.id} onEdit={() => { settingsEdited.current = true; }}
@@ -109,16 +163,18 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
             ? <Contents book={book} sections={sections} openId={openId} page={page} onOpen={openSection}
                 onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
             : !showContents && !open && <div className="study-body">
-                {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)} />}
+                {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)}
+                  onRecord={() => void record(selection.text, selection.page).then((done) => { if (done) setAttached(null); })} />}
                 <p className="hint">先在目录里选一节，就可以提问。</p>
               </div>}
           {open && (   // stays while the contents are shown, so that a half-typed question is not lost
             <div className="chat-place" hidden={showContents}>
-              <Chat key={open.id} api={api} section={open} page={page} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
+              <Chat key={open.id} api={api} section={open} page={page} note={openNote} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} onRecord={record} />
             </div>
           )}
-        </section>} />
-    </div>
+        </section>} />}
+      right={<Notes ref={notes} api={api} bookId={book.id} shown={showNotes} pages={notePages} problem={notesProblem} onChanged={refreshNotes} onOpen={setOpenNote} onHide={() => toggleNotes(false)} compared={compared} onCompare={setCompared} />} />
+    </div></NoteActionsContext>
   );
 }
 
@@ -170,13 +226,14 @@ function useProgress(api: Api, bookId: string) {
   return { progress, trouble, refresh: useCallback(() => setRound((n) => n + 1), []) };
 }
 
-function Split({ left, right }: { left: ReactNode; right: ReactNode }) {
+/** Two columns with a divider. `name` is a class, and what its place is remembered by, `start` the share of the left one at first. `closed` hides the right one, which stays alive. */
+function Split({ name, label, start, closed = false, left, right }: { name: string; label: string; start: number; closed?: boolean; left: ReactNode; right: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
-  const [share, setShare] = useState(() => Number(recall("split")) || 58);
+  const [share, setShare] = useState(() => Number(recall(name)) || start);
   const change = (value: number) => {
     const next = Math.min(80, Math.max(25, value));
     setShare(next);
-    remember("split", String(next));
+    remember(name, String(next));
   };
   const onMove = (event: PointerEvent) => {
     if (!event.buttons || !root.current) return;
@@ -188,9 +245,9 @@ function Split({ left, right }: { left: ReactNode; right: ReactNode }) {
     if (event.key === "ArrowRight") change(share + 2);
   };
   return (
-    <div className="split" ref={root} style={{ gridTemplateColumns: `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
+    <div className={`split ${name}`} ref={root} style={{ gridTemplateColumns: closed ? "minmax(0, 1fr)" : `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
       {left}
-      <div className="divider" role="separator" aria-orientation="vertical" aria-label="调整两栏宽度" aria-valuenow={Math.round(share)} tabIndex={0}
+      <div className="divider" hidden={closed} role="separator" aria-orientation="vertical" aria-label={label} aria-valuenow={Math.round(share)} tabIndex={0}
         onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={onMove} onKeyDown={onKey} />
       {right}
     </div>
