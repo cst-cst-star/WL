@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
 import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
 import { BookSettings } from "./BookSettings.tsx";
 import { Chat, type Record } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { Notes, type NotesHandle } from "./notes/Notes.tsx";
+import { NoteActionsContext, type NoteActions } from "./notes/changes.ts";
 import { pageNameFor, passageOf, today } from "./notes/passage.ts";
 import { useNotePages } from "./notes/use-note-pages.ts";
 import { openPdf, type PdfSource } from "./pdf.ts";
@@ -38,6 +39,25 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [openNote, setOpenNote] = useState<string | null>(null);
   const notes = useRef<NotesHandle>(null);
   const { pages: notePages, problem: notesProblem, refresh: refreshNotes } = useNotePages(api, book.id);
+  const toggleNotes = useCallback((shown: boolean) => {
+    remember("notes-shown", shown ? "yes" : "no");
+    setShowNotes(shown);
+  }, []);
+  const noteActions = useMemo<NoteActions>(() => ({
+    pages: notePages,
+    show: (change, what) => {
+      toggleNotes(true);
+      notes.current?.compare(change, what);
+    },
+    undo: async ({ page: changed, before, after }) => {
+      // What was typed since is saved first, and then the server refuses: undoing would take it away.
+      if (await notes.current?.flush() === false) {
+        toggleNotes(true);
+        throw new ApiFailure("note_unsaved", "笔记里还有没存上的字，先处理好再撤销。", false);
+      }
+      try { await api.undoNote(book.id, changed, { before, after }); } finally { await refreshNotes(); }
+    },
+  }), [api, book.id, notePages, refreshNotes, toggleNotes]);
   const open = sections?.find((section) => section.id === openId) ?? null;
 
   useEffect(() => {
@@ -79,10 +99,6 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     setAttached(now);
     if (now) setShowContents(false);
   };
-  const toggleNotes = (shown: boolean) => {
-    remember("notes-shown", shown ? "yes" : "no");
-    setShowNotes(shown);
-  };
   const record: Record = async (text, from) => {
     toggleNotes(true);
     const section = open?.title ?? book.title;
@@ -106,7 +122,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   };
 
   return (
-    <div className="workspace">
+    <NoteActionsContext value={noteActions}><div className="workspace">
       <header className="top">
         <button type="button" onClick={() => void leave()}>书架</button>
         <strong className="book-title">{book.title}</strong>
@@ -149,7 +165,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
           )}
         </section>} />}
       right={<Notes ref={notes} api={api} bookId={book.id} shown={showNotes} pages={notePages} problem={notesProblem} onChanged={refreshNotes} onOpen={setOpenNote} onHide={() => toggleNotes(false)} />} />
-    </div>
+    </div></NoteActionsContext>
   );
 }
 

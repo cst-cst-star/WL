@@ -4,11 +4,15 @@ import type { NoteInfo } from "../../shared/contracts.ts";
 import { samePage } from "../../shared/notes.ts";
 import { ApiFailure, messageOf, type Api } from "../api.ts";
 import { recall, remember } from "../remember.ts";
+import type { Changed } from "./changes.ts";
+import { Difference } from "./Difference.tsx";
 import { NotePage, type PageHandle } from "./NotePage.tsx";
 
 export type NotesHandle = {
   /** Saves every open page. False when words are left that could not be saved. */
   flush(): Promise<boolean>;
+  /** Shows what an answer changed, in place of the page in view. */
+  compare(change: Changed, what: "difference" | "before"): void;
   /** Puts a passage into the page in view, or into the one with this name, which is made when there is none. Fails when it cannot go there. */
   record(passage: string, fallbackPage: string): Promise<void>;
 };
@@ -37,6 +41,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const [active, setActive] = useState<number | null>(() => tabs.find(({ name }) => name === start.active)?.id ?? null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [compared, setCompared] = useState<{ change: Changed; what: "difference" | "before" } | null>(null);
   const nextId = useRef(tabs.length);
   const handles = useRef(new Map<number, PageHandle>());
   /** Passages for pages that are still being read. */
@@ -63,6 +68,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     const id = known?.id ?? nextId.current++;
     if (!known) setTabs((now) => [...now, { id, name }]);
     setActive(id);
+    setCompared(null);
     setAsking(null);
     setProblem(null);
     return id;
@@ -86,7 +92,9 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     put(open(page), passage);
   };
   useImperativeHandle(ref, () => ({
+    compare: (change, what) => setCompared({ change, what }),
     record: async (passage, fallbackPage) => {
+      setCompared(null);
       if (inView) put(inView.id, passage);
       else await recordIn(fallbackPage, passage);
     },
@@ -94,7 +102,10 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       const open = [...handles.current];
       const saved = await Promise.all(open.map(([, page]) => page.flush()));
       const left = open.find((_, i) => !saved[i]);
-      if (left) setActive(left[0]);
+      if (left) {
+        setActive(left[0]);
+        setCompared(null);
+      }
       return !left;
     },
   }));
@@ -142,16 +153,17 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         <div role="tablist" aria-label="打开的笔记">
           {tabs.map(({ id, name }) => (
             <span key={id} className="tab" data-active={id === active || undefined}>
-              <button type="button" role="tab" aria-selected={id === active} onClick={() => setActive(id)}>{name}</button>
+              <button type="button" role="tab" aria-selected={id === active} onClick={() => { setActive(id); setCompared(null); }}>{name}</button>
               <button type="button" className="quiet" aria-label={`关闭 ${name}`} onClick={() => void close(id)}>×</button>
             </span>
           ))}
         </div>
-        <button type="button" aria-label="新建一页" title="新建一页" onClick={() => { setActive(null); setAsking({ kind: "new" }); setProblem(null); }}>＋</button>
-        <button type="button" aria-pressed={!inView} onClick={() => { setActive(null); setAsking(null); setProblem(null); }}>全部</button>
+        <button type="button" aria-label="新建一页" title="新建一页" onClick={() => { setActive(null); setCompared(null); setAsking({ kind: "new" }); setProblem(null); }}>＋</button>
+        <button type="button" aria-pressed={!inView} onClick={() => { setActive(null); setCompared(null); setAsking(null); setProblem(null); }}>全部</button>
         <button type="button" onClick={onHide}>收起</button>
       </div>
-      {!inView && (
+      {compared && <Difference key={`${compared.what}:${compared.change.before}:${compared.change.after}`} api={api} {...compared} onClose={() => setCompared(null)} />}
+      {!inView && !compared && (
         <div className="note-list">
           {asking?.kind === "new" && <NameForm start="" action="新建" onDone={create} onCancel={() => setAsking(null)} />}
           {problem && <p role="alert" className="problem">{problem}</p>}
@@ -177,7 +189,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         </div>
       )}
       {tabs.map(({ id, name }) => (
-        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active} onGone={() => drop(id)} onRecord={recordIn}
+        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active && !compared} onGone={() => drop(id)} onRecord={recordIn}
           ref={(page) => { 
             if (!page) return void handles.current.delete(id);
             handles.current.set(id, page);

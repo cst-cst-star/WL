@@ -27,13 +27,13 @@ function notJson(error: unknown): null {
   throw error;
 }
 
-async function call<T>(schema: z.ZodType<T>, method: string, url: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
+async function call<T>(schema: z.ZodType<T>, method: string, url: string, body?: unknown, timeoutMs = TIMEOUT_MS, asText = false): Promise<T> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), timeoutMs);
   try {
     const response = await fetch(`/api${url}`, body === undefined ? { method, signal: limit.signal }
       : { method, signal: limit.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const answer: unknown = response.status === 204 ? undefined : await response.json().catch(notJson);
+    const answer: unknown = response.status === 204 ? undefined : asText && response.ok ? await response.text() : await response.json().catch(notJson);
     if (!response.ok) {
       const refused = ApiError.safeParse(answer);
       if (refused.success) throw new ApiFailure(refused.data.error.code, refused.data.error.message, refused.data.error.retryable);
@@ -108,6 +108,7 @@ export const api = {
   saveNote: (bookId: string, name: string, note: SaveNote) => call(Note, "PUT", noteUrl(bookId, name), note),
   renameNote: (bookId: string, name: string, to: string) => call(NoteInfo, "POST", `${noteUrl(bookId, name)}/rename`, { to }),
   removeNote: (bookId: string, name: string) => call(Nothing, "DELETE", noteUrl(bookId, name)),
+  versionText: ({ name, version }: FileRef) => call(z.string(), "GET", `/files/${version}/${encodeURIComponent(name)}`, undefined, TIMEOUT_MS, true),
   undoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/undo`, change),
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),
 };

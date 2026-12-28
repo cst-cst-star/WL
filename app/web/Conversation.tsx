@@ -3,6 +3,7 @@ import type { FileRef, Message, StudyEvent } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
 import { Markdown } from "./Markdown.tsx";
 import { Settings } from "./Settings.tsx";
+import { NoteChanges } from "./notes/NoteChanges.tsx";
 import { Origins, Steps } from "./Steps.tsx";
 
 const NEEDS_SETTINGS = new Set(["not_connected", "login_expired", "key_missing", "model_not_chosen", "model_unknown"]);
@@ -108,6 +109,7 @@ function Answer({ message, onPage, children }: { message: Message; onPage: (page
   return (
     <article className="answer" aria-busy={message.status === "streaming"}>
       <Steps steps={message.steps} files={message.files} onPage={onPage} />
+      <NoteChanges steps={message.steps} writing={message.status === "streaming"} />
       <div data-answer={message.id}>{message.text && <Markdown text={message.text} files={message.files} arriving={message.status === "streaming"} />}</div>
       {message.status === "streaming" && !message.text && <p className="hint">正在想</p>}
       {pages.length > 0 && (
