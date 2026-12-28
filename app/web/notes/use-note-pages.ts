@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { NoteInfo } from "../../shared/contracts.ts";
 import { messageOf, type Api } from "../api.ts";
+import { useLooking } from "../use-looking.ts";
 
 const LOOK_MS = 2000;
 
@@ -24,24 +25,6 @@ export function useNotePages(api: Api, bookId: string): { pages: NoteInfo[] | nu
     }
   }, [api, bookId]);
 
-  useEffect(() => {
-    let timer: number | undefined;
-    let current = true;
-    const look = async () => {
-      window.clearTimeout(timer);
-      if (document.visibilityState === "hidden") return;
-      await refresh();
-      window.clearTimeout(timer);
-      if (current) timer = window.setTimeout(() => void look(), LOOK_MS);
-    };
-    const onVisible = () => void look();
-    void look();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [refresh]);
+  useLooking(refresh, LOOK_MS);
   return { pages, problem: pages ? null : problem, refresh };
 }

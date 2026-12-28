@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { FolderView, LinkState } from "../../shared/contracts.ts";
 import { messageOf, type Api } from "../api.ts";
+import { useLooking } from "../use-looking.ts";
 
 /** Longer than between looks at the pages: the folder may be on a slow drive. */
 const LOOK_MS = 10_000;
@@ -24,27 +25,6 @@ export function useFolder(api: Api, bookId: string, shown: boolean): { view: Fol
     }
   }, [api, bookId]);
 
-  useEffect(() => {
-    if (!shown) return;
-    let timer: number | undefined;
-    let current = true;
-    const look = async () => {
-      window.clearTimeout(timer);
-      if (document.visibilityState === "hidden") return;
-      await refresh();
-      window.clearTimeout(timer);
-      if (current) timer = window.setTimeout(() => void look(), LOOK_MS);
-    };
-    const onBack = () => void look();
-    void look();
-    window.addEventListener("focus", onBack);
-    document.addEventListener("visibilitychange", onBack);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", onBack);
-      document.removeEventListener("visibilitychange", onBack);
-    };
-  }, [refresh, shown]);
+  useLooking(refresh, LOOK_MS, { on: shown, onFocus: true });
   return { view, problem, refresh };
 }
