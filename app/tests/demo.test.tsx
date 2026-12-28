@@ -98,6 +98,18 @@ test("a page written again while it is being checked is not started", async () =
   expect(button("运行")).toBeTruthy();
 });
 
+test.each(["running", "being checked"])("a page that was %s does not start by itself when its old version comes back", async (state) => {
+  let found: (value: null) => void = () => undefined;
+  if (state === "being checked") check.mockReturnValue(new Promise((resolve) => { found = resolve; }));
+  const { rerender } = render(<Markdown text={TEXT} files={[FILE]} />);
+  await userEvent.click(button("运行"));
+  rerender(<Markdown text={TEXT} files={[{ ...FILE, version: "d".repeat(64) }]} />);
+  rerender(<Markdown text={TEXT} files={[FILE]} />);
+  await act(async () => { found(null); await Promise.resolve(); });
+  expect(frame()).toBeNull();
+  expect(button("运行")).toBeTruthy();
+});
+
 test("stopping takes the page away, and it can be started afresh", async () => {
   render(<Markdown text={TEXT} files={[FILE]} />);
   await start();

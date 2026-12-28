@@ -14,6 +14,8 @@ export function Demo({ file, title }: { file: FileRef; title: string }) {
   const [latest, setLatest] = useState<Attempt | null>(null);
   const [full, setFull] = useState(false);
   const [cannotFill, setCannotFill] = useState(false);
+  // Forgotten for good, so that it does not come back to life when the AI restores the old version.
+  if (latest && latest.version !== file.version) setLatest(null);
   const attempt = latest?.version === file.version ? latest : null;
   const running = attempt?.state === "running";
 
