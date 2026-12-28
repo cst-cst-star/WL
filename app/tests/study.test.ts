@@ -177,6 +177,9 @@ test("places are handed on in the order of asking, and one that was handed on is
   asked[1]?.done();
   await settle();
   expect(question(5)).toBe("问5");
+  service.send(service.mainThread(section.id).id, ask("问6"));
+  await settle();
+  expect(asked).toHaveLength(6);   // three are being written still
 });
 
 test("text is saved while it arrives, and what a crash leaves is marked interrupted at the next start", async () => {

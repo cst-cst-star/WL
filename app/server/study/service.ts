@@ -9,8 +9,7 @@ import type { ModelClient, ModelRequest } from "../tutor/model.ts";
 import { buildTurns, type PastTurn } from "../tutor/request.ts";
 import { toolbox } from "../tutor/tools.ts";
 import type { StudyStore } from "./store.ts";
-
-const MAX_ANSWERS = 3;
+import { stopped, Turns } from "./turns.ts";
 
 type Listener = (event: StudyEvent) => void;
 type Deps = {
@@ -36,8 +35,7 @@ export class StudyService {
   readonly #deps: Deps;
   readonly #running = new Map<string, Running>();
   readonly #listeners = new Map<string, Set<Listener>>();
-  readonly #waiting: (() => void)[] = [];
-  #active = 0;
+  readonly #turns = new Turns();
 
   constructor(deps: Deps) { this.#deps = deps; }
 
@@ -154,11 +152,11 @@ export class StudyService {
     let first: number | null = null;
     let failure: unknown = null;
     try {
-      await this.#turn(running.abort.signal);
+      const release = await this.#turns.take(running.abort.signal);
       try {
         await this.#write(running, () => { first ??= Math.round(performance.now() - began); });
       } finally {
-        this.#release();
+        release();
       }
       if (!running.now.text.trim()) throw new WlError("model", "empty_answer", "模型没有写出回答，请重试。", { retryable: true });
     } catch (error) {
@@ -306,29 +304,8 @@ export class StudyService {
   #publish(threadId: string, event: StudyEvent): void {
     this.#listeners.get(threadId)?.forEach((listener) => listener(event));
   }
-
-  /** Waits until fewer than MAX_ANSWERS are being written. */
-  async #turn(signal: AbortSignal): Promise<void> {
-    if (this.#active < MAX_ANSWERS) { this.#active += 1; return; }
-    await new Promise<void>((resolve, reject) => {
-      const leave = () => {
-        this.#waiting.splice(this.#waiting.indexOf(go), 1);
-        reject(stopped());
-      };
-      const go = () => { signal.removeEventListener("abort", leave); resolve(); };
-      this.#waiting.push(go);
-      signal.addEventListener("abort", leave, { once: true });
-    });
-  }
-
-  #release(): void {
-    const next = this.#waiting.shift();
-    if (next) next();   // the place is handed on, so the count stays
-    else this.#active -= 1;
-  }
 }
 
-const stopped = () => new WlError("logic", "stopped", "已停止。");
 const longer = ({ now, before }: Running): Work =>
   now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now
     : { ...before, steps: [...before.steps, ...changesIn(now).slice(changesIn(before).length)] };
