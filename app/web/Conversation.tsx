@@ -127,6 +127,7 @@ export function quoteOf(selected: Selection | null): { messageId: string; quote:
   if (!answer?.dataset.answer || answer !== answerOf(selected.focusNode)) return null;
   const words = document.createElement("div");
   words.append(selected.getRangeAt(0).cloneContents());
+  for (const demo of words.querySelectorAll(".demo")) demo.remove();   // its words are WL's buttons
   for (const formula of words.querySelectorAll(".katex")) {
     const latex = formula.querySelector("annotation")?.textContent;
     if (latex) formula.replaceWith(`$${latex}$`);

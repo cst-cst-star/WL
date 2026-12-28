@@ -21,9 +21,10 @@ export const PORT = 4870;
 const HOST = `127.0.0.1:${PORT}`;
 
 // Scripts only from WL itself: the page shows text written by a model and taken from books. PDF.js needs WebAssembly.
+// `frame-src` also keeps a page of the AI inside an answer from leading its frame to another address.
 const CONTENT_POLICY = [
   "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-  "font-src 'self' data:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  "font-src 'self' data:", "worker-src 'self' blob:", "frame-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
 
 export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; study: StudyService; files: Pick<Workspaces, "version">; log: Log; webDir: string };

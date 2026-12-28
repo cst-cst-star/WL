@@ -156,6 +156,15 @@ blockquote { margin: 0; }
 .prose .figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .prose .figure[aria-pressed="true"] { cursor: zoom-out; }
 .prose .figure[aria-pressed="true"] img { max-width: none; margin: 0; }
+.prose .demo { display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--desk-edge); border-radius: 5px; overflow: hidden; }
+.demo-bar { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.8rem; border-bottom: 1px solid var(--desk-edge); font-size: 0.875rem; }
+.demo-title { margin-inline-end: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.demo-bar a { flex: none; }
+.demo > .problem { padding: 0.35rem 0.8rem; }
+/* As high before it runs as while it does, so that starting it moves nothing. The AI is told this height. */
+.demo-page { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.8rem; width: 100%; height: 416px; max-height: 70vh; border: 0; background: var(--paper); }
+.demo:fullscreen { border: 0; border-radius: 0; }
+.demo:fullscreen .demo-page { flex: 1; min-height: 0; max-height: none; }
 .prose code > span { display: block; white-space: pre; min-height: 1lh; }
 .prose [data-streamdown="table-wrapper"] > div { overflow: auto; }
 .prose table { border-collapse: collapse; font-size: 0.875rem; }

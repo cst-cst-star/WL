@@ -56,6 +56,11 @@ test("the page itself, and a GET without an origin, are served", async () => {
   expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
 });
 
+test("WL's own page may frame only WL's own addresses", async () => {
+  const { get } = setup();
+  expect((await get("/")).headers.get("content-security-policy")?.split("; ")).toContain("frame-src 'self'");
+});
+
 test("a book is imported, listed and starts parsing", async () => {
   const { get, importBook, queue } = setup();
   queue.start();

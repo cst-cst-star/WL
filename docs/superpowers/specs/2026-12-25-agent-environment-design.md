@@ -311,3 +311,11 @@ AI 自己决定用不用工具、用哪个、用几次。
 - **Request:** {"stage":"implement","kind":"design","question":"May WL rely on Mermaid 13's own fixed protection instead of the 'htmlLabels: false' and extended 'secure' list the approved B2 plan names?","options":[{"id":"A","summary":"Keep the implementation: securityLevel strict, no htmlLabels and no secure list; the result is only ever shown as an <img>","pros":["Uses only settings that the types of Mermaid 13.0.0 know","In a real browser a diagram with securityLevel loose, themeCSS with an outside address, onerror and a javascript: link made no outside request and ran no script","The <img> and WL's content policy still hold if Mermaid's protection fails"],"cons":["Differs from the text of the approved plan","A later Mermaid version could bring such settings back, so the browser check has to be repeated on an upgrade"]},{"id":"B","summary":"Follow the plan's text by passing both settings anyway, with a type assertion","pros":["Matches the plan literally","Would apply again if a later version honours them"],"cons":["Settings outside the typed options suggest a protection that is not known to exist","Needs a cast around the type check"]}],"recommendation":"A","claude_tier":"T0","touched_paths":["app/web/diagram.ts"],"context":"Review finding F-1 on R-54. The plan's settings were taken from Mermaid 12."}
 - **Reasons:** claude tier T0
 - **Owner ruling (2026-12-27):** A。所有者回复“A”。以后升级 Mermaid 时重做一次浏览器里的恶意内容检查。
+
+### R-57 · demo 点“运行”才启动，用浏览器全屏放大，高度固定，并把大小告诉 AI
+- **Why:** 所有者 2026-12-28 批准的 B3 计划。R-47 接受 WebRTC 缺口的前提是由所有者打开；试验中，Firefox 会被死循环的 demo 卡住整个页面，自动运行会让那一节再也打不开。全屏不移动框架，操作到一半的状态不丢。高度固定为 416 像素，不必往 AI 的网页里加脚本；`write_file` 的说明写明大小，AI 才能适应。
+- **Cost if wrong:** 低，都在 `app/web/Demo.tsx`、样式和一句工具说明里。
+
+### R-58 · 没运行时也显示“在新标签页打开”
+- **Why:** 计划只写了运行时有这个链接。没运行时也需要它：Firefox 里可以先在单独的标签页里试，不想占用回答的位置时也能直接打开。
+- **Cost if wrong:** 低，加一个条件。
