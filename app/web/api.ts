@@ -68,7 +68,7 @@ function events(threadId: string, onEvent: (event: StudyEvent) => void, onTroubl
 /** A file as it was when an answer was written. It runs by itself in a tab, apart from WL. */
 export const versionUrl = ({ name, version }: FileRef) => `/api/files/${version}/${encodeURIComponent(name)}`;
 /** A file as the picture it is. The address above opens a page around it instead. */
-export const pictureUrl = (file: FileRef) => `${versionUrl(file)}/content`;
+export const contentUrl = (file: FileRef) => `${versionUrl(file)}/content`;
 
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),
