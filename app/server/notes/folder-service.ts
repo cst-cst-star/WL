@@ -1,6 +1,6 @@
 import type { AdoptNote, FolderFile, FolderFound, FolderView, LinkState, SendNote, TakeNote, TakenNote } from "../../shared/contracts.ts";
 import { noteFile, notePage, samePage } from "../../shared/notes.ts";
-import { NoteFolder } from "../adapters/note-folder.ts";
+import { NoteFolders, type NoteFolder } from "../adapters/note-folder.ts";
 import { isSafeName, type Workspace, type Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -17,35 +17,39 @@ const MAX_PAGE_NAME = 120;
  */
 export class NoteFolderService {
   readonly #deps: Deps;
+  readonly #folders: NoteFolders;
 
-  constructor(deps: Deps) { this.#deps = deps; }
-
-  setFolder(folder: string | null): void {
-    this.#deps.links.setFolder(folder === null ? null : NoteFolder.check(folder, this.#deps.dataDir));
+  constructor(deps: Deps) {
+    this.#deps = deps;
+    this.#folders = new NoteFolders(deps.dataDir);
   }
 
-  view(bookId: string): FolderView {
+  async setFolder(folder: string | null): Promise<void> {
+    this.#deps.links.setFolder(folder === null ? null : await this.#folders.check(folder));
+  }
+
+  async view(bookId: string): Promise<FolderView> {
     const space = this.#space(bookId);
     const folder = this.#deps.links.folder();
-    const links = this.#linksOf(bookId, space);
-    const view = { folder, problem: null, links: [], lastFolder: links[0]?.path.split("/").slice(0, -1).join("/") ?? "" };
+    const last = this.#linksOf(bookId, space)[0];
+    const view = { folder, problem: null, links: [], lastFolder: last?.path.split("/").slice(0, -1).join("/") ?? "" };
     if (folder === null) return view;
     try {
-      const there = this.#folder();
-      return { ...view, links: links.map(({ file, ...link }) => ({ page: link.page, path: link.path, state: stateOf(link, space.versionOf(file), versionThere(there, link.path)) })) };
+      const there = await this.#folder();
+      return { ...view, links: this.#linksOf(bookId, space).map(({ file, ...link }) => ({ page: link.page, path: link.path, state: stateOf(link, space.versionOf(file), versionThere(there, link.path)) })) };
     } catch (error) {
       if (error instanceof WlError) return { ...view, problem: error.message };
       throw error;
     }
   }
 
-  async find(words: string): Promise<FolderFound> { return this.#folder().find(words); }
+  async find(words: string): Promise<FolderFound> { return (await this.#folder()).find(words); }
 
   /** Null when there is no such file. */
-  there(path: string): FolderFile | null { return this.#folder().read(path); }
+  async there(path: string): Promise<FolderFile | null> { return (await this.#folder()).read(path); }
 
   async send(bookId: string, name: string, { path, base, seen }: SendNote): Promise<void> {
-    const folder = this.#folder();
+    const folder = await this.#folder();
     const space = this.#space(bookId);
     const { page, text, version } = this.#current(space, name, base);
     const { links } = this.#deps;
@@ -56,23 +60,15 @@ export class NoteFolderService {
     const expected = seen !== undefined ? seen : link && samePage(link.path, place) ? link.version : null;
     if (there !== expected) throw changedThere(place);
     if (there !== null) this.#keep(folder, space, place, there);
-    // Linked before the file is written, which may take a while: the link then follows the page when that is renamed or
-    // removed meanwhile, and no other page can take the place.
-    links.set(bookId, { page, path: place, version: there ?? version });
-    try {
+    await links.hold(bookId, page, place, async () => {
       await folder.replace(place, text, there);
-    } catch (error) {
-      const holder = links.of(bookId).find((known) => known.path === place);
-      if (holder && link) links.set(bookId, { ...link, page: holder.page });
-      else if (holder) links.remove(bookId, holder.page);
-      throw error;
-    }
-    links.settle(bookId, place, version);
+      links.set(bookId, { page, path: place, version });
+    });
   }
 
   /** Replaces the page by what the file says. */
-  adopt(bookId: string, name: string, { path, base, seen }: AdoptNote): void {
-    const there = this.there(path);
+  async adopt(bookId: string, name: string, { path, base, seen }: AdoptNote): Promise<void> {
+    const there = await this.there(path);
     if (there?.version !== seen) throw changedThere(path);
     const space = this.#space(bookId);
     const { page, file } = this.#current(space, name, base);
@@ -83,12 +79,13 @@ export class NoteFolderService {
   }
 
   /** Copies a file into a page of its own, or finds the page it became before. */
-  take(bookId: string, { path }: TakeNote): TakenNote {
+  async take(bookId: string, { path }: TakeNote): Promise<TakenNote> {
+    const file = await this.there(path);
     const space = this.#space(bookId);
-    const file = this.there(path);
     const known = this.#linksOf(bookId, space).find((link) => samePage(link.path, file?.path ?? path));
     if (known) return { page: known.page, already: true };
     if (!file) throw new WlError("data", "folder_file_missing", "笔记文件夹里没有这个文件了，请重新搜索。");
+    this.#deps.links.mustBeFree(bookId, null, file.path);
     const page = freeName(space, file.path);
     space.save(noteFile(page), file.text);
     this.#deps.links.set(bookId, { page, path: file.path, version: file.version });
@@ -103,6 +100,7 @@ export class NoteFolderService {
 
   /** The link of the page, once it is sure that no other page of the book has the file. */
   #free(bookId: string, space: Workspace, page: string, place: string): Link | undefined {
+    this.#deps.links.mustBeFree(bookId, page, place);
     const links = this.#linksOf(bookId, space);
     const other = links.find((link) => link.page !== page && samePage(link.path, place));
     if (other) throw new WlError("logic", "folder_file_taken", `“${other.page}”这一页已经在用 ${place} 了，请换个位置。`);
@@ -128,10 +126,10 @@ export class NoteFolderService {
   }
 
   /** Checked every time: what lies at the place of the folder can change. */
-  #folder(): NoteFolder {
+  async #folder(): Promise<NoteFolder> {
     const folder = this.#deps.links.folder();
     if (folder === null) throw new WlError("logic", "note_folder_unset", "还没有设笔记文件夹。");
-    return NoteFolder.open(folder, this.#deps.dataDir);
+    return this.#folders.open(folder);
   }
 
   #space(bookId: string): Workspace { return this.#deps.workspaces.of(this.#deps.library.getBook(bookId).id); }

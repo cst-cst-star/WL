@@ -34,9 +34,7 @@ export class NotesService {
   save(bookId: string, page: string, { text, base }: SaveNote): Note {
     const space = this.#space(bookId);
     if (base === null) {
-      const file = this.#newFile(bookId, space, page);
-      space.save(file, text);
-      return this.#note(space, file);
+      return this.#note(space, this.#create(bookId, space, page, text));
     }
     const file = findFile(space, page);
     // Read whole, so that a file which could not be kept is never replaced.
@@ -53,13 +51,7 @@ export class NotesService {
     const space = this.#space(bookId);
     const from = fileOf(space, page);
     const file = freeFile(space, to, from);
-    this.#deps.links.rename(bookId, notePage(from), to);
-    try {
-      space.rename(from, file);
-    } catch (error) {
-      this.#deps.links.rename(bookId, to, notePage(from));
-      throw error;
-    }
+    this.#deps.links.rename(bookId, notePage(from), to, () => { space.rename(from, file); });
     const version = space.versionOf(file);
     if (!version) throw missing();
     return { name: to, version };
@@ -88,22 +80,19 @@ export class NotesService {
     const space = this.#space(bookId);
     const file = findFile(space, page);
     if ((file ? space.current(file)?.version ?? null : null) !== before) throw changed();
-    space.save(file ?? this.#newFile(bookId, space, page), this.#kept(after));
+    if (file) space.save(file, this.#kept(after));
+    else this.#create(bookId, space, page, this.#kept(after));
   }
 
-  /**
-   * What the page became in the notes folder stays; only WL forgets where it is. The link goes first: a page without
-   * one can be linked again, but a link without its page would pass to the next page of that name.
-   */
+  /** What the page became in the notes folder stays; only WL forgets where it is. */
   #remove(bookId: string, space: Workspace, file: string): void {
-    this.#deps.links.remove(bookId, notePage(file));
-    space.remove(file);
+    this.#deps.links.remove(bookId, notePage(file), () => { space.remove(file); });
   }
 
   /** A new page has no link, even if one of its name was lost without WL's doing. */
-  #newFile(bookId: string, space: Workspace, page: string): string {
+  #create(bookId: string, space: Workspace, page: string, text: string): string {
     const file = freeFile(space, page);
-    this.#deps.links.remove(bookId, page);
+    this.#deps.links.remove(bookId, page, () => { space.save(file, text); });
     return file;
   }
 

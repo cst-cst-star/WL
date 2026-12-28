@@ -10,7 +10,7 @@ import { NoteLinks } from "../../server/notes/store.ts";
 import { tempDir } from "./temp.ts";
 
 /** Two books, their notes, and a notes folder that is already chosen. */
-export function withFolder({ chosen = true } = {}) {
+export async function withFolder({ chosen = true } = {}) {
   const home = tempDir();
   const data = path.join(home, "data");
   const vault = path.join(home, "我的 库");
@@ -28,7 +28,7 @@ export function withFolder({ chosen = true } = {}) {
   const links = new NoteLinks(db);
   const notes = new NotesService({ library, workspaces, links });
   const folder = new NoteFolderService({ library, workspaces, links, dataDir: data });
-  if (chosen) folder.setFolder(vault);
+  if (chosen) await folder.setFolder(vault);
   const put = (name: string, content: string) => {
     fs.mkdirSync(path.dirname(path.join(vault, name)), { recursive: true });
     fs.writeFileSync(path.join(vault, name), content);

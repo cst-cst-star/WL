@@ -5,8 +5,8 @@ import { createApp, type Deps } from "../server/http/app.ts";
 import type { FolderView } from "../shared/contracts.ts";
 import { withFolder } from "./fixtures/folder.ts";
 
-function setup() {
-  const all = withFolder({ chosen: false });
+async function setup() {
+  const all = await withFolder({ chosen: false });
   const app = createApp({ notes: all.notes, folder: all.folder, files: all.workspaces, webDir: all.data, log: () => undefined } as unknown as Deps);
   const send = (method: string, url: string, body?: unknown) => app.request(`/api/${url}`, {
     method, headers: { host: "127.0.0.1:4870", "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -15,7 +15,7 @@ function setup() {
 const q = encodeURIComponent;
 
 test("the folder is chosen, written to, searched and read over HTTP", async () => {
-  const { send, vault, page, put, notes } = setup();
+  const { send, vault, page, put, notes } = await setup();
   const view = async () => await (await send("GET", "books/b/note-links")).json() as FolderView;
   expect(await view()).toEqual({ folder: null, problem: null, links: [], lastFolder: "" });
   expect((await send("PUT", "note-folder", { folder: vault })).status).toBe(204);
@@ -41,14 +41,14 @@ test.each([
   ["GET", "note-folder/files", undefined, 409, "note_folder_unset"], ["GET", "books/x/note-links", undefined, 404, "book_missing"],
   ["GET", "note-folder/file", undefined, 400, "bad_request"], ["POST", "books/b/notes-taken", { path: 1 }, 400, "bad_request"],
 ] as const)("%s %s %j answers %i", async (method, url, body, status, code) => {
-  const response = await setup().send(method, url, body);
+  const response = await (await setup()).send(method, url, body);
   expect(response.status).toBe(status);
   expect(await response.json()).toMatchObject({ error: { code } });
 });
 
 test("a place outside the folder is refused", async () => {
-  const { send, folder, vault, home, page } = setup();
-  folder.setFolder(vault);
+  const { send, folder, vault, home, page } = await setup();
+  await folder.setFolder(vault);
   fs.writeFileSync(path.join(home, "out.md"), "x");
   const base = page("ARP", "一");
   expect((await send("GET", `note-folder/file?path=${q("../out.md")}`)).status).toBe(400);

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { NoteFolder } from "../server/adapters/note-folder.ts";
+import { NoteFolder, NoteFolders } from "../server/adapters/note-folder.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
 const code = (name: string): unknown => expect.objectContaining({ code: name });
@@ -19,27 +19,27 @@ function setup(rename?: Rename) {
 /** Fails as Windows does while another program holds the file. */
 const busy = (kind: string) => { throw Object.assign(new Error("held"), { code: kind }); };
 
-test("a folder is taken only when it exists and lies apart from the data of WL", () => {
+test("a folder is taken only when it exists and lies apart from the data of WL", async () => {
   const home = tempDir();
   const data = path.join(home, "数据");
   for (const name of ["数据/workspaces", "库", "数据2", "外/数据"]) fs.mkdirSync(path.join(home, name), { recursive: true });
   fs.writeFileSync(path.join(home, "file"), "x");
-  expect(NoteFolder.check(path.join(home, "库"), data)).toBe(fs.realpathSync(path.join(home, "库")));
-  expect(NoteFolder.check(` ${path.join(home, "数据2")} `, data)).toBe(fs.realpathSync(path.join(home, "数据2")));
+  expect(await new NoteFolders(data).check(path.join(home, "库"))).toBe(fs.realpathSync(path.join(home, "库")));
+  expect(await new NoteFolders(data).check(` ${path.join(home, "数据2")} `)).toBe(fs.realpathSync(path.join(home, "数据2")));
   for (const wrong of ["库", "", path.join(home, "none"), path.join(home, "file"), data, path.join(data, "workspaces"), home, path.join(home, "外", "..")]) {
-    expect(() => NoteFolder.check(wrong, data), wrong).toThrow(code("bad_note_folder"));
+    await expect(new NoteFolders(data).check(wrong), wrong).rejects.toThrow(code("bad_note_folder"));
   }
 });
 
-test("the chosen folder may itself be a link, but not one into the data of WL", () => {
+test("the chosen folder may itself be a link, but not one into the data of WL", async () => {
   const home = tempDir();
   for (const name of ["真的", "data"]) fs.mkdirSync(path.join(home, name));
   fs.symlinkSync(path.join(home, "真的"), path.join(home, "link"), "junction");
   fs.symlinkSync(path.join(home, "data"), path.join(home, "trap"), "junction");
-  const folder = new NoteFolder(NoteFolder.check(path.join(home, "link"), path.join(home, "data")));
+  const folder = await new NoteFolders(path.join(home, "data")).open(path.join(home, "link"));
   fs.writeFileSync(path.join(home, "真的", "a.md"), "一");
   expect(folder.read("a.md")?.text).toBe("一");
-  expect(() => NoteFolder.check(path.join(home, "trap"), path.join(home, "data"))).toThrow(code("bad_note_folder"));
+  await expect(new NoteFolders(path.join(home, "data")).check(path.join(home, "trap"))).rejects.toThrow(code("bad_note_folder"));
 });
 
 test.each(["../a.md", "a/../../b.md", "/etc/a.md", "C:\\a.md", "C:a.md", "..\\a.md", ".obsidian/a.md", "a/.b/c.md", ".md", "a.txt", "a", "", "a//b.md", "CON.md", "link/a.md", "link.md", `${"长".repeat(500)}.md`])("%j is refused", async (name) => {
@@ -160,13 +160,32 @@ test("a folder that may not be read is told of; one inside it is only left out",
   await expect(folder.find("")).rejects.toThrow(code("note_folder_failed"));
 });
 
-test("a search lets other work go on, and ends when the folder is slow", async () => {
-  const { folder, put } = setup();
-  put("a/b/c.md", "x");
+test("a search ends after five seconds, whatever the drive does", async () => {
+  const { folder, put, dir } = setup();
+  put("a.md", "x");
+  put("慢/b.md", "x");
   const real = fs.promises.readdir;
-  let now = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => now);
-  vi.spyOn(fs.promises, "readdir").mockImplementation((async (at: string, options: { withFileTypes: true }) => { now += 4000; return real(at, options); }) as unknown as typeof real);
+  let stuck = path.join(dir, "慢");
+  let reached: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => { reached = resolve; });
+  vi.spyOn(fs.promises, "readdir").mockImplementation(((at: string, options: { withFileTypes: true }) =>
+    at === stuck ? (reached(), new Promise(() => undefined)) : real(at, options)) as unknown as typeof real);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  const partly = folder.find("");
+  await waiting;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await partly).toEqual({ files: ["a.md"], folders: ["慢"], more: true });
+  stuck = dir;
+  const nothing = expect(folder.find("")).rejects.toThrow(code("note_folder_missing"));
+  await vi.advanceTimersByTimeAsync(5000);
+  await nothing;
+});
+
+test("a search looks at twenty thousand entries and no more", async () => {
+  const { folder } = setup();
+  const entry = (name: string) => ({ name, isDirectory: () => false, isFile: () => true });
+  vi.spyOn(fs.promises, "readdir").mockResolvedValue([...Array.from({ length: 20_000 }, (_, i) => entry(`${i}.txt`)), entry("last.md")] as never);
   onTestFinished(() => { vi.restoreAllMocks(); });
-  expect(await folder.find("")).toEqual({ files: [], folders: ["a", "a/b"], more: true });
+  expect(await folder.find("last")).toEqual({ files: [], folders: [], more: true });
 });

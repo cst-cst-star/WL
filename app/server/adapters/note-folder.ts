@@ -15,8 +15,50 @@ const MAX_LOOKED = 20_000;
 const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
 /** How long a search may go on, for folders on slow drives. */
 const SEARCH_MS = 5000;
+/** How long a drive may take to say whether the folder is there. */
+const ANSWER_MS = 3000;
 const PATIENCE_MS = 1000;
 const PAUSE_MS = 60;
+
+/** Finds the learner's folder. It may be on a drive that is slow or gone, so it is always asked for without blocking. */
+export class NoteFolders {
+  readonly #dataDir: string;
+  /** Questions a drive has not answered yet, so that asking again does not pile up more of them. */
+  readonly #asked = new Map<string, Promise<string | null>>();
+
+  constructor(dataDir: string) { this.#dataDir = dataDir; }
+
+  /** The real place of a folder the learner has typed. */
+  async check(typed: string): Promise<string> {
+    const folder = typed.trim();
+    if (!path.isAbsolute(folder)) throw bad("请填完整路径，例如 D:\\Obsidian\\学习。");
+    const real = await this.#realPlace(folder);
+    if (real === null) throw bad("找不到这个文件夹。");
+    return this.#apart(real);
+  }
+
+  /** The folder chosen before, if it is there and still lies apart from WL's data. */
+  async open(folder: string): Promise<NoteFolder> {
+    const real = await this.#realPlace(folder);
+    if (real === null) throw gone();
+    return new NoteFolder(this.#apart(real));
+  }
+
+  /** Null when it is no folder, or does not answer in time. */
+  async #realPlace(folder: string): Promise<string | null> {
+    const asked = this.#asked.get(folder) ?? realFolder(folder).finally(() => this.#asked.delete(folder));
+    this.#asked.set(folder, asked);
+    const real = await within(ANSWER_MS, asked);
+    return real === LATE ? null : real;
+  }
+
+  /** The folder must not hold WL's data nor lie in it, or the AI's workspace could be reached through it. */
+  #apart(real: string): string {
+    const data = fs.existsSync(this.#dataDir) ? fs.realpathSync(this.#dataDir) : path.resolve(this.#dataDir);
+    if (holds(real, data) || holds(data, real)) throw bad("不能用 WL 存放数据的文件夹，也不能用包含它的文件夹。");
+    return real;
+  }
+}
 
 export class NoteFolder {
   readonly #folder: string;
@@ -27,20 +69,6 @@ export class NoteFolder {
     this.#rename = rename;
   }
 
-  /** The real place of a folder the learner has typed. */
-  static check(typed: string, dataDir: string): string {
-    const folder = typed.trim();
-    if (!path.isAbsolute(folder)) throw bad("请填完整路径，例如 D:\\Obsidian\\学习。");
-    if (!isFolder(folder)) throw bad("找不到这个文件夹。");
-    return apart(folder, dataDir);
-  }
-
-  /** The folder chosen before, if it is there and still lies apart from WL's data. */
-  static open(folder: string, dataDir: string): NoteFolder {
-    if (!isFolder(folder)) throw gone();
-    return new NoteFolder(apart(folder, dataDir));
-  }
-
   /** The Markdown files whose path has all of the words, and every folder. `more`: not all could be listed. */
   async find(words: string): Promise<FolderFound> {
     this.#mustExist();
@@ -48,21 +76,25 @@ export class NoteFolder {
     const files: string[] = [];
     const folders: string[] = [];
     const end = performance.now() + SEARCH_MS;
-    let looked = 0;
+    let left = MAX_LOOKED;
     let more = false;
     const waiting = [""];
-    for (let at = waiting.shift(); at !== undefined; at = waiting.shift()) {
-      if (looked > MAX_LOOKED || performance.now() > end) { more = true; break; }
-      let entries: fs.Dirent[];
+    for (let at = waiting.shift(); at !== undefined && left >= 0; at = waiting.shift()) {
+      let entries: fs.Dirent[] | typeof LATE;
       try {
-        entries = await fs.promises.readdir(path.join(this.#folder, at), { withFileTypes: true });
+        entries = await within(Math.max(0, end - performance.now()), fs.promises.readdir(path.join(this.#folder, at), { withFileTypes: true }));
       } catch (error) {
         if (!at) throw failed(error);
         more = true;   // one folder that may not be read does not end the search
         continue;
       }
-      looked += entries.length;
+      if (entries === LATE) {
+        if (!at) throw gone();
+        more = true;
+        break;
+      }
       for (const entry of entries) {
+        if (--left < 0) { more = true; break; }
         if (entry.name.startsWith(".") || !isSafePart(entry.name)) continue;
         const name = at ? `${at}/${entry.name}` : entry.name;
         if (name.length > MAX_PATH) more = true;
@@ -160,14 +192,24 @@ function holds(outer: string, inner: string): boolean {
   return way !== ".." && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way);
 }
 
-/** The real place of a folder. It must not hold WL's data nor lie in it, or the AI's workspace could be reached through it. */
-function apart(folder: string, dataDir: string): string {
-  return reading(() => {
-    const real = fs.realpathSync(folder);
-    const data = fs.existsSync(dataDir) ? fs.realpathSync(dataDir) : path.resolve(dataDir);
-    if (holds(real, data) || holds(data, real)) throw bad("不能用 WL 存放数据的文件夹，也不能用包含它的文件夹。");
-    return real;
-  });
+async function realFolder(folder: string): Promise<string | null> {
+  try {
+    const real = await fs.promises.realpath(folder);
+    return (await fs.promises.stat(real)).isDirectory() ? real : null;
+  } catch {
+    return null;   // whatever the reason, it cannot be used
+  }
+}
+
+const LATE = Symbol("late");
+/** What `work` comes to, or LATE. The work itself cannot be stopped. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T | typeof LATE> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work, new Promise<typeof LATE>((resolve) => { timer = setTimeout(() => { resolve(LATE); }, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function reading<T>(work: () => T): T {
