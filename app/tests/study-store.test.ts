@@ -105,8 +105,9 @@ test("a database of version 9 gets the order of asking from the order of writing
     ["z", null, null, "done"], ["y", null, null, "done"], ["x", { quote: "答" }, "y", "done"], ["w", { quote: "答" }, "y", "streaming"], ["b", null, null, "done"], ["a", null, null, "done"]]);
   store.addQuestion("m2", "新", null, null, null, null);
   store.addQuestion("main", "三", null, null, null, null);
-  const orders = open(file).questionParts("s").map(({ order }) => order);
-  expect(orders).toEqual(orders.toSorted((a, b) => a - b));
-  expect(new Set(orders).size).toBe(8);
+  const orders = (from: StudyStore, section: string) => from.questionParts(section).map(({ order }) => order);
+  expect([orders(store, "s"), orders(store, "s2")]).toEqual([[1, 2, 3, 4, 6, 7, 10, 11], [5, 8, 9]]);
+  const again = open(file);
+  expect([orders(again, "s"), orders(again, "s2")]).toEqual([orders(store, "s"), orders(store, "s2")]);
   expect(store.messages("main").map(({ text }) => text)).toEqual(["一", "答一", "二", "答二", "三", ""]);
 });

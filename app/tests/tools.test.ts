@@ -86,6 +86,7 @@ test("side questions tell where they started, and one section can be asked for a
   expect(one).not.toContain("[c1]");
   expect(run("search_history", { section: "第一章", words: "主机" }).text).toBe("Nothing found.");
   expect(run("search_history", { section: "1.1" })).toMatchObject({ failed: true, text: expect.stringContaining("list_contents") as string });
+  expect(run("search_history", { section: "  " })).toMatchObject({ failed: true, text: expect.stringContaining("list_contents") as string });   // not the whole book
   expect(run("read_history", { conversation: "c3" }).text).toMatch(/^\[c3\] .*on page 159/);
 });
 

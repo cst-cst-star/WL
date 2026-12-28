@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { StudyEvent } from "../shared/contracts.ts";
 import { WlError } from "../server/errors.ts";
+import { treeOf } from "../shared/question-tree.ts";
 import { PNG, picked, settle, study } from "./fixtures/study.ts";
 
 const NO_WORK = { steps: [], sources: [], files: [], usage: null };
@@ -185,6 +186,31 @@ test("the AI finds the section in view first, and where its side questions start
   expect(lines[1]).toMatch(/^\[c2\] side.*about "工作" in the answer to "怎么工作" in c1: 侧一/);
   expect(lines[2]).toMatch(/^\[c3\] side.*about "侧" in the answer to "侧一" in c2: 侧二/);
   expect(lines[3]).toMatch(/^\[c4\] main conversation.*别节的问题/);
+  // The side question that started inside another one was given the marked words and nothing of what came before.
+  const inner = asked.find(({ request }) => request.turns.at(-1)?.text === "侧二")?.request;
+  expect(inner?.turns.map((turn) => turn.text)).toEqual(["<quoted_answer>\n侧\n</quoted_answer>", "侧二"]);
+  expect(inner?.system).toBe("");
+  expect(inner?.tools.map((tool) => tool.name)).not.toContain("search_history");
+});
+
+test("the AI is told the same beginning as the tree shows, also when the stored one is damaged", async () => {
+  const { service, section, other, asked, db } = await study();
+  const elsewhere = service.send(service.mainThread(other.id).id, ask("别节的问题"));
+  const main = service.mainThread(section.id);
+  const first = service.send(main.id, ask("怎么工作"));
+  await settle();
+  asked[0]?.say("别节的回答"); asked[0]?.done(); asked[1]?.say("用广播"); asked[1]?.done();
+  await settle();
+  const side = service.openSide(section.id, { messageId: first.assistantMessageId, quote: "广播" });
+  service.send(side.id, ask("是什么"));
+  await settle();
+  asked[2]?.say("发给所有人"); asked[2]?.done();
+  await settle();
+  db.prepare("UPDATE threads SET message_id = ? WHERE id = ?").run(elsewhere.assistantMessageId, side.id);
+  expect(treeOf(service.questions(section.id)).map(({ text }) => text)).toEqual(["怎么工作", "是什么"]);
+  service.send(main.id, ask("整理"));
+  await settle();
+  expect(asked[3]?.use("search_history").text).toMatch(/\[c2\] side question, section "[^"]*", about "广播": 是什么/);
 });
 
 test("the questions of a section tell where they came from, how often they were followed up and how they ended", async () => {

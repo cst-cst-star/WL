@@ -1,5 +1,6 @@
 import { filesIn } from "../../shared/files.ts";
 import type { Block, BookSetting, FileRef, Message, NewSide, Question, QuestionRow, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
+import { treeOf, type QuestionNode } from "../../shared/question-tree.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -263,20 +264,25 @@ export class StudyService {
     }
   }
 
-  /** The conversations of a book without the messages in `except`, those of one section first. */
+  /** The conversations of a book without the messages in `except`, those of one section first. Side questions begin where the tree shows them. */
   #history(bookId: string, sectionId: string, except: string[]): Conversation[] {
     const past = this.#deps.store.pastConversations(bookId);
-    const asked = new Map<string, { conversation: string; question: string | null }>();   // by answer
-    for (const { thread, messages } of past) {
-      let question: string | null = null;
-      for (const { id, role, text } of messages) {
-        if (role === "user") question = text;
-        else asked.set(id, { conversation: thread.id, question });
-      }
+    const asked = new Map<string, string>();   // the question of each answer
+    for (const { messages } of past) {
+      messages.forEach(({ id, role }, at) => { if (role === "assistant") asked.set(id, messages[at - 1]?.text ?? ""); });
     }
-    const beginning = ({ origin }: Thread): Conversation["origin"] => !origin ? null
-      : "selection" in origin ? { page: origin.selection.page, text: origin.selection.text }
-      : { quote: origin.quote, ...asked.get(origin.messageId) ?? { conversation: null, question: null } };
+    const above = new Map<string, string>();   // by side question: the conversation it hangs under
+    const walk = (nodes: QuestionNode[]): void => nodes.forEach(({ threadId, children }) => {
+      for (const child of children) above.set(child.threadId, threadId);
+      walk(children);
+    });
+    for (const id of new Set(past.map(({ thread }) => thread.sectionId))) walk(treeOf(this.questions(id)));
+    const beginning = ({ id, origin }: Thread): Conversation["origin"] => {
+      if (!origin) return null;
+      if ("selection" in origin) return { page: origin.selection.page, text: origin.selection.text };
+      const conversation = above.get(id) ?? null;
+      return { quote: origin.quote, conversation, question: conversation === null ? null : asked.get(origin.messageId) ?? null };
+    };
     return past.toSorted((a, b) => Number(b.thread.sectionId === sectionId) - Number(a.thread.sectionId === sectionId))
       .map(({ thread, sectionTitle, messages }) => ({
         id: thread.id, title: sectionTitle, kind: thread.kind, origin: beginning(thread),

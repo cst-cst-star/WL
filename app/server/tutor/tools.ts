@@ -115,8 +115,8 @@ function historyTools(history: () => Conversation[], sections: Section[], define
   const label = (conversation: Conversation) =>
     `[${numberOf(conversation)}] ${conversation.kind === "side" ? "side question" : "main conversation"}, section "${conversation.title}"${beginning(conversation)}`;
   const within = (section: string | undefined): Conversation[] => {
-    if (!section) return all();
-    if (!sections.some(({ title }) => title.trim() === section)) throw new Refusal(`There is no section ${JSON.stringify(section)}. list_contents has their titles.`);
+    if (section === undefined) return all();
+    if (!sections.some(({ title }) => title.trim() === section)) throw new Refusal(`There is no section ${JSON.stringify(section)}. list_contents has their titles; without a section, all are searched.`);
     return all().filter(({ title }) => title.trim() === section);
   };
   return [

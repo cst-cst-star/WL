@@ -10,10 +10,11 @@ const shape = (nodes: QuestionNode[]): Shape[] => nodes.map(({ messageId, childr
 const ROWS = [
   row("怎么工作", 0), row("广播", 2, "怎么工作-a", { answers: ["广播-a", "广播-b"] }), row("教材", 4, null, { threadId: "t", kind: "side", about: { page: 159, text: "高速缓存" } }),
   row("交换机", 6, "广播-b"), row("过期", 8), row("又一个", 10, "怎么工作-a"),
+  row("帧", 12, "交换机-a"), row("没选", 14, null, { threadId: "n", kind: "side" }),
 ];
 
 test("every question hangs where it came from, in the order of asking", () => {
-  const expected = [["怎么工作", [["广播", ["交换机"]], "又一个"]], "教材", "过期"];
+  const expected = [["怎么工作", [["广播", [["交换机", ["帧"]]]], "又一个"]], "教材", "过期", "没选"];
   expect(shape(treeOf(ROWS))).toEqual(expected);
   expect(shape(treeOf(ROWS.toReversed()))).toEqual(expected);
   const [first] = treeOf(ROWS);
