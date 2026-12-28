@@ -1,6 +1,6 @@
 # WL 笔记设计：你和 AI 共用的笔记工作区
 
-- **状态：** 待所有者审阅
+- **状态：** 所有者 2026-12-28 已批准
 - **日期：** 2026-12-28
 - **Decision mode:** brainstorm=human, spec=human, plan=human, implement=codex, review=codex
 - **代替：** `2026-12-24-wl-v1-design.md` 第 4.3 节和 `2026-12-24-wl-v1.md` 的 Task 10–12
