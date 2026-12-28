@@ -211,7 +211,8 @@ blockquote { margin: 0; }
 .note-text .cm-scroller { font-family: inherit; line-height: 1.75; }
 .note-text .cm-content { padding: 0.4rem 0 40vh; }
 .note-text .cm-line, .note-text .cm-deletedChunk { padding: 0 1.2rem; }
-.cm-place { position: relative; height: 0; margin: 0 1.2rem; border-top: 2px solid var(--marker); color: var(--faded); font-size: 0.75rem; line-height: 1.3; }
+.cm-place { position: relative; height: 0; margin: 0 1.2rem; border-top: 2px solid var(--marker); }
+.cm-place span { position: absolute; inset: auto 0 2px auto; padding-inline-start: 0.4rem; background: var(--paper); color: var(--faded); font-size: 0.75rem; line-height: 1.3; }
 /* no height, so that nothing jumps when it comes and goes */
 .steps li > button { margin-inline-start: 0.4rem; }
 .steps li > span { margin-inline-start: 0.6rem; }

@@ -36,7 +36,8 @@ class Mark extends WidgetType {
   toDOM() {
     const mark = document.createElement("div");
     mark.className = "cm-place";
-    mark.textContent = "记到这里";
+    mark.append(document.createElement("span"));
+    mark.firstElementChild!.textContent = "记到这里";
     return mark;
   }
 }
