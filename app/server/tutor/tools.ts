@@ -16,12 +16,14 @@ const PART = 50_000;
 const MAX_FOUND = 40;
 const EXCERPT = 300;
 
-type Conversation = { title: string; kind: ThreadKind; messages: { role: "user" | "assistant"; text: string }[] };
+/** What a side question started from. `conversation` is the id of the one it came from, `question` what was asked there. */
+type Beginning = { page: number; text: string } | { quote: string; conversation: string | null; question: string | null };
+export type Conversation = { id: string; title: string; kind: ThreadKind; origin: Beginning | null; messages: { role: "user" | "assistant"; text: string }[] };
 type Files = Pick<Workspace, "list" | "read" | "write" | "current" | "freeze">;
 export type Environment = {
   book: Book; sections: Section[]; viewing: { section: string; page: number | null; note: string | null }; workspace: Files;
   blocks: (first: number, last: number) => Block[];
-  /** Every earlier conversation about the book, oldest first. Left out for a side question, which starts from nothing. */
+  /** Every earlier conversation about the book, those of the section in view first. Left out for a side question, which starts from nothing. */
   history?: () => Conversation[];
 };
 type Reports = { step: (step: Step) => void; file: (file: FileRef) => void };
@@ -68,7 +70,7 @@ export function toolbox(environment: Environment, on: Reports, limits: Partial<t
     },
   });
 
-  return [...bookTools(environment, define), ...(environment.history ? historyTools(environment.history, define) : []), ...fileTools(environment.workspace, environment.viewing.note, on, define)];
+  return [...bookTools(environment, define), ...(environment.history ? historyTools(environment.history, environment.sections, define) : []), ...fileTools(environment.workspace, environment.viewing.note, on, define)];
 }
 
 type Define = <S extends z.ZodType>(name: string, description: string, schema: S, doing: (input: z.infer<S>) => Doing, work: (input: z.infer<S>) => string | Outcome) => AgentTool;
@@ -100,15 +102,31 @@ function bookTools({ book, sections, viewing, blocks }: Environment, define: Def
   ];
 }
 
-function historyTools(history: () => Conversation[], define: Define): AgentTool[] {
+function historyTools(history: () => Conversation[], sections: Section[], define: Define): AgentTool[] {
   let kept: Conversation[] | null = null;   // read once, so that c1 stays the same conversation
   const all = () => kept ??= history();
-  const label = (conversation: Conversation) => `[c${all().indexOf(conversation) + 1}] ${conversation.kind === "side" ? "side question" : "main conversation"}, section "${conversation.title}"`;
+  const numberOf = (conversation: Conversation) => `c${all().indexOf(conversation) + 1}`;
+  const beginning = ({ origin }: Conversation): string => {
+    if (!origin) return "";
+    if ("page" in origin) return `, about ${origin.text.trim() ? `"${short(origin.text)}"` : "a picture"} on page ${origin.page}`;
+    const from = all().find(({ id }) => id === origin.conversation);
+    return `, about "${short(origin.quote)}"${origin.question === null ? "" : ` in the answer to "${short(origin.question)}"`}${from ? ` in ${numberOf(from)}` : ""}`;
+  };
+  const label = (conversation: Conversation) =>
+    `[${numberOf(conversation)}] ${conversation.kind === "side" ? "side question" : "main conversation"}, section "${conversation.title}"${beginning(conversation)}`;
+  const within = (section: string | undefined): Conversation[] => {
+    if (!section) return all();
+    if (!sections.some(({ title }) => title.trim() === section)) throw new Refusal(`There is no section ${JSON.stringify(section)}. list_contents has their titles.`);
+    return all().filter(({ title }) => title.trim() === section);
+  };
   return [
-    define("search_history", "The learner's earlier conversations about this book, side questions included. With words, separated by spaces: the messages that contain all of them. Without: a list of the conversations.",
-      z.object({ words: z.string().trim().optional() }), ({ words }) => ({ kind: "history", words: words || null }), ({ words }) => {
-        if (!words) return all().map((past) => `${label(past)}: ${excerpt(past.messages[0]?.text ?? "", "")}`).join("\n") || "There are none.";
-        return listed(all().flatMap((past) => past.messages.filter((message) => holds(message.text, words))
+    define("search_history", "The learner's earlier conversations about this book, side questions included, and what each side question started from. With words, separated by spaces: the messages that contain all of them. Without: a list of the conversations, those of the section in view first. "
+      + "When the learner wants side questions put in order without saying more, they mean the section in view and the note that is open. If no note is open, ask which one, or make a new one.",
+      z.object({ words: z.string().trim().optional(), section: z.string().trim().optional().describe("Only this section, by its title in list_contents.") }),
+      ({ words }) => ({ kind: "history", words: words || null }), ({ words, section }) => {
+        const found = within(section);
+        if (!words) return found.map((past) => `${label(past)}: ${excerpt(past.messages[0]?.text ?? "", "")}`).join("\n") || "There are none.";
+        return listed(found.flatMap((past) => past.messages.filter((message) => holds(message.text, words))
           .map((message) => `${label(past)}, ${speaker(message.role)}: ${excerpt(message.text, words)}`)), "message");
       }),
     define("read_history", "One earlier conversation in full. A long one comes in parts.", z.object({ conversation: z.string().describe("A number from search_history, such as c3."), part: Part }),
@@ -208,6 +226,9 @@ function excerpt(text: string, words: string): string {
   const at = Math.max(0, text.toLowerCase().indexOf(wordsOf(words)[0] ?? "") - EXCERPT / 3);
   return `${at ? "…" : ""}${text.slice(at, at + EXCERPT)}${at + EXCERPT < text.length ? "…" : ""}`.replace(/\s+/g, " ");
 }
+
+/** The first words of a text, on one line. */
+const short = (text: string): string => excerpt(text.trim(), "");
 
 function listed(found: string[], what: string): string {
   if (!found.length) return "Nothing found.";

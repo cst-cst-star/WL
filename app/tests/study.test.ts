@@ -161,6 +161,32 @@ test("a third side question waits for one of two to end, and can be stopped whil
   expect(asked[3]?.request.turns.at(-1)?.text).toBe("问3");
 });
 
+test("the AI finds the section in view first, and where its side questions started", async () => {
+  const { service, section, other, asked } = await study();
+  const answer = async (thread: string, text: string) => {
+    const ids = service.send(thread, ask(text));
+    await settle();
+    asked.at(-1)?.say(`答${text}`); asked.at(-1)?.done();
+    await settle();
+    return ids.assistantMessageId;
+  };
+  await answer(service.mainThread(other.id).id, "别节的问题");
+  const main = service.mainThread(section.id);
+  const first = await answer(main.id, "怎么工作");
+  await answer(main.id, "又一个");
+  const side = service.openSide(section.id, { messageId: first, quote: "工作" });
+  const deeper = await answer(side.id, "侧一");
+  await answer(service.openSide(section.id, { messageId: deeper, quote: "侧" }).id, "侧二");
+  service.send(main.id, ask("整理"));
+  await settle();
+  const lines = asked.at(-1)?.use("search_history").text.split("\n") ?? [];
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toMatch(/^\[c1\] main conversation.*怎么工作/);
+  expect(lines[1]).toMatch(/^\[c2\] side.*about "工作" in the answer to "怎么工作" in c1: 侧一/);
+  expect(lines[2]).toMatch(/^\[c3\] side.*about "侧" in the answer to "侧一" in c2: 侧二/);
+  expect(lines[3]).toMatch(/^\[c4\] main conversation.*别节的问题/);
+});
+
 test("the questions of a section tell where they came from, how often they were followed up and how they ended", async () => {
   const { service, section, asked, open } = await study();
   const main = service.mainThread(section.id);

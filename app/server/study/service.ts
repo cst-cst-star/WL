@@ -7,7 +7,7 @@ import { framesOf, type Log } from "../log.ts";
 import { dropCutOff, splitUnfinished, stripMarkers } from "../tutor/markers.ts";
 import type { ModelClient, ModelRequest } from "../tutor/model.ts";
 import { buildTurns, type PastTurn } from "../tutor/request.ts";
-import { toolbox } from "../tutor/tools.ts";
+import { toolbox, type Conversation } from "../tutor/tools.ts";
 import type { StudyStore } from "./store.ts";
 import { stopped, Turns } from "./turns.ts";
 
@@ -263,6 +263,27 @@ export class StudyService {
     }
   }
 
+  /** The conversations of a book without the messages in `except`, those of one section first. */
+  #history(bookId: string, sectionId: string, except: string[]): Conversation[] {
+    const past = this.#deps.store.pastConversations(bookId);
+    const asked = new Map<string, { conversation: string; question: string | null }>();   // by answer
+    for (const { thread, messages } of past) {
+      let question: string | null = null;
+      for (const { id, role, text } of messages) {
+        if (role === "user") question = text;
+        else asked.set(id, { conversation: thread.id, question });
+      }
+    }
+    const beginning = ({ origin }: Thread): Conversation["origin"] => !origin ? null
+      : "selection" in origin ? { page: origin.selection.page, text: origin.selection.text }
+      : { quote: origin.quote, ...asked.get(origin.messageId) ?? { conversation: null, question: null } };
+    return past.toSorted((a, b) => Number(b.thread.sectionId === sectionId) - Number(a.thread.sectionId === sectionId))
+      .map(({ thread, sectionTitle, messages }) => ({
+        id: thread.id, title: sectionTitle, kind: thread.kind, origin: beginning(thread),
+        messages: messages.filter(({ id, text }) => !except.includes(id) && text.trim()),
+      })).filter(({ messages }) => messages.length);
+  }
+
   /** Everything the model gets for one answer. A side question gets neither the setting nor a way to other conversations. */
   #requestOf({ thread, messageId }: Running, reports: Parameters<typeof toolbox>[1]): Omit<ModelRequest, "signal"> {
     const { store, library, workspaces } = this.#deps;
@@ -283,9 +304,7 @@ export class StudyService {
     const tools = toolbox({
       book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id), note: store.openNote(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
-      ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
-        title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.id !== messageId && message.text.trim()),
-      })).filter(({ messages }) => messages.length) } : {}),
+      ...(main ? { history: () => this.#history(bookId, section.id, [question.id, messageId]) } : {}),
     }, reports);
     return {
       system: main ? setting.text : "", webSearch: setting.webSearch, tools,
