@@ -5,8 +5,9 @@
 WL is an open-source study tool that runs on the learner's own computer and follows a PDF textbook: the
 page is on the left, the AI on the right. The AI works freely in an environment of tools (the book, the web,
 earlier conversations, a workspace of its own) and gets no instructions but the ones the learner wrote. Side
-questions stay out of the main conversation, and notes are organised automatically and written to Obsidian. The
-aim is mastery at a good pace, not exercises that gate the reading. Design:
+questions stay out of the main conversation, and notes are Markdown pages the learner and the AI both write, and the learner
+decides which of them go to a notes folder such as Obsidian's. The aim is mastery at a good pace, not exercises that gate the
+reading. Design:
 `docs/superpowers/specs/2026-12-24-wl-v1-design.md`; the conversation: `2026-12-25-agent-environment-design.md` beside it.
 
 Stack: TypeScript, Node, React and SQLite in `app/`; model access and the agent loop through pi
