@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { MIGRATIONS, openDb } from "../server/db.ts";
 import { NoteFolderService } from "../server/notes/folder-service.ts";
 import { NoteLinks } from "../server/notes/store.ts";
@@ -199,8 +199,93 @@ test("the folder is remembered, checked, and can be changed or given up", async 
   expect(state()).toEqual(["same"]);
   folder.setFolder(null);
   expect(folder.view("b")).toMatchObject({ folder: null, problem: null, links: [] });
-  expect(() => folder.find("a")).toThrow(code("note_folder_unset"));
+  await expect(folder.find("a")).rejects.toThrow(code("note_folder_unset"));
   await expect(folder.send("b", "ARP", { path: PLACE, base: "0".repeat(64) })).rejects.toThrow(code("note_folder_unset"));
+});
+
+test("a page is found by its file, however the ending is written", async () => {
+  const { folder, workspaces, disk } = withFolder();
+  const version = workspaces.of("b").save("notes/ARP.MD", "一");
+  await folder.send("b", "ARP", { path: "ARP.md", base: version });
+  expect(folder.view("b").links).toMatchObject([{ page: "ARP", state: "same" }]);
+  folder.adopt("b", "ARP", { path: "ARP.md", base: version, seen: version });
+  expect(disk("ARP.md")).toBe("一");
+  expect(workspaces.of("b").list().map(({ name }) => name)).toEqual(["notes/ARP.MD"]);
+});
+
+test("a folder that cannot be used is told of even when no page belongs there", () => {
+  const { folder, vault } = withFolder();
+  fs.rmSync(vault, { recursive: true });
+  expect(folder.view("b").problem).toMatch(/打不开笔记文件夹/);
+});
+
+test("a folder that has come to lead into the data of WL is not used", async () => {
+  const { folder, vault, data, page, workspaces } = await linked();
+  const base = page("ARP", "二");
+  fs.renameSync(vault, `${vault} 搬走`);
+  fs.symlinkSync(path.join(data, "workspaces"), vault, "junction");
+  const before = workspaces.of("b").list();
+  await expect(folder.send("b", "ARP", { path: "x.md", base })).rejects.toThrow(code("bad_note_folder"));
+  await expect(folder.find("ARP")).rejects.toThrow(code("bad_note_folder"));
+  expect(folder.view("b")).toMatchObject({ links: [], problem: expect.stringMatching(/WL/) as string });
+  expect(workspaces.of("b").list()).toEqual(before);
+});
+
+/** A page whose file another program holds until `release` is called. */
+async function held() {
+  const all = await linked();
+  const real = fs.renameSync;
+  let busy = true;
+  vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (busy && String(to).includes("我的 库")) throw Object.assign(new Error("held"), { code: "EBUSY" });
+    real(from, to);
+  });
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const base = all.page("ARP", "二");
+  return { ...all, base, release: () => { busy = false; } };
+}
+
+test("a link stays with its page when that is renamed while the file is held", async () => {
+  const { folder, notes, base, release } = await held();
+  const sending = folder.send("b", "ARP", { path: "新.md", base });
+  notes.rename("b", "ARP", "改名");
+  release();
+  await sending;
+  expect(folder.view("b").links).toEqual([{ page: "改名", path: "新.md", state: "same" }]);
+});
+
+test("a new page does not get the link of one that was removed while its file was held", async () => {
+  const { folder, notes, page, base, release } = await held();
+  const sending = folder.send("b", "ARP", { path: "新.md", base });
+  notes.remove("b", "ARP");
+  page("ARP", "另一页");
+  release();
+  await sending;
+  expect(folder.view("b").links).toEqual([]);
+});
+
+test("while a file is held no other page can take its place, and a failure leaves the old link", async () => {
+  const { folder, page, base, disk } = await held();
+  const sending = folder.send("b", "ARP", { path: "新.md", base });
+  await expect(folder.send("b", "别的", { path: "新.md", base: page("别的", "x") })).rejects.toThrow(code("folder_file_taken"));
+  await expect(sending).rejects.toThrow(code("folder_file_busy"));
+  expect(folder.view("b").links).toEqual([{ page: "ARP", path: PLACE, state: "newer_here" }]);
+  expect([disk("新.md"), disk(PLACE)]).toEqual([null, "一"]);
+});
+
+test("a page and its link go together, or neither does", async () => {
+  const { notes, links, folder, workspaces } = await linked();
+  const full = () => { throw new Error("disk full"); };
+  const remove = vi.spyOn(links, "remove").mockImplementation(full);
+  expect(() => notes.remove("b", "ARP")).toThrow("disk full");
+  remove.mockRestore();
+  const rename = vi.spyOn(links, "rename").mockImplementation(full);
+  expect(() => notes.rename("b", "ARP", "B")).toThrow("disk full");
+  rename.mockRestore();
+  expect(folder.view("b").links).toMatchObject([{ page: "ARP", state: "same" }]);
+  workspaces.of("b").remove("notes/ARP.md");   // by something that knows of no links
+  notes.save("b", "ARP", { text: "新的一页", base: null });
+  expect(folder.view("b").links).toEqual([]);
 });
 
 test("looking changes nothing in the folder", async () => {
@@ -209,7 +294,7 @@ test("looking changes nothing in the folder", async () => {
   const before = fs.statSync(path.join(vault, PLACE)).mtimeMs;
   const write = vi.spyOn(fs, "writeFileSync");
   folder.view("b");
-  folder.find("ARP");
+  await folder.find("ARP");
   folder.there(PLACE);
   expect(write).not.toHaveBeenCalled();
   expect(fs.statSync(path.join(vault, PLACE)).mtimeMs).toBe(before);

@@ -1,9 +1,10 @@
 import { filesIn } from "../../shared/files.ts";
 import type { Note, NoteChange, NoteInfo, SaveNote } from "../../shared/contracts.ts";
-import { isNote, noteFile, notePage, samePage } from "../../shared/notes.ts";
+import { noteFile, notePage, samePage } from "../../shared/notes.ts";
 import { isSafeName, type Workspace, type Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
+import { fileOf, findFile, missing, pagesIn } from "./pages.ts";
 import type { NoteLinks } from "./store.ts";
 
 type Deps = { library: Pick<LibraryStore, "getBook">; workspaces: Pick<Workspaces, "of" | "version">; links: Pick<NoteLinks, "rename" | "remove"> };
@@ -33,7 +34,7 @@ export class NotesService {
   save(bookId: string, page: string, { text, base }: SaveNote): Note {
     const space = this.#space(bookId);
     if (base === null) {
-      const file = freeFile(space, page);
+      const file = this.#newFile(bookId, space, page);
       space.save(file, text);
       return this.#note(space, file);
     }
@@ -52,8 +53,13 @@ export class NotesService {
     const space = this.#space(bookId);
     const from = fileOf(space, page);
     const file = freeFile(space, to, from);
-    space.rename(from, file);
     this.#deps.links.rename(bookId, notePage(from), to);
+    try {
+      space.rename(from, file);
+    } catch (error) {
+      this.#deps.links.rename(bookId, to, notePage(from));
+      throw error;
+    }
     const version = space.versionOf(file);
     if (!version) throw missing();
     return { name: to, version };
@@ -82,13 +88,23 @@ export class NotesService {
     const space = this.#space(bookId);
     const file = findFile(space, page);
     if ((file ? space.current(file)?.version ?? null : null) !== before) throw changed();
-    space.save(file ?? freeFile(space, page), this.#kept(after));
+    space.save(file ?? this.#newFile(bookId, space, page), this.#kept(after));
   }
 
-  /** What the page became in the notes folder stays; only WL forgets where it is. */
+  /**
+   * What the page became in the notes folder stays; only WL forgets where it is. The link goes first: a page without
+   * one can be linked again, but a link without its page would pass to the next page of that name.
+   */
   #remove(bookId: string, space: Workspace, file: string): void {
-    space.remove(file);
     this.#deps.links.remove(bookId, notePage(file));
+    space.remove(file);
+  }
+
+  /** A new page has no link, even if one of its name was lost without WL's doing. */
+  #newFile(bookId: string, space: Workspace, page: string): string {
+    const file = freeFile(space, page);
+    this.#deps.links.remove(bookId, page);
+    return file;
   }
 
   /** The text of a version, with its BOM. */
@@ -107,19 +123,6 @@ export class NotesService {
   }
 }
 
-const pagesIn = (space: Workspace) => space.list().filter(({ name }) => isNote(name)).map(({ name }) => ({ page: notePage(name), file: name }));
-
-function findFile(space: Workspace, page: string): string | undefined {
-  const pages = pagesIn(space);
-  return (pages.find((known) => known.page === page) ?? pages.find((known) => samePage(known.page, page)))?.file;
-}
-
-function fileOf(space: Workspace, page: string): string {
-  const found = findFile(space, page);
-  if (!found) throw missing();
-  return found;
-}
-
 /** The file for a new name. Folders are written with "/" alone, so that a page has one name. */
 function freeFile(space: Workspace, page: string, mine?: string): string {
   const file = noteFile(page);
@@ -132,5 +135,4 @@ function freeFile(space: Workspace, page: string, mine?: string): string {
   return file;
 }
 
-const missing = () => new WlError("data", "note_missing", "找不到这一页笔记，可能已经改名或删除。");
 const changed = () => new WlError("logic", "note_changed", "这一页刚被改过。");

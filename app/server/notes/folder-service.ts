@@ -1,9 +1,10 @@
 import type { AdoptNote, FolderFile, FolderFound, FolderView, LinkState, SendNote, TakeNote, TakenNote } from "../../shared/contracts.ts";
-import { isNote, noteFile, notePage, samePage } from "../../shared/notes.ts";
+import { noteFile, notePage, samePage } from "../../shared/notes.ts";
 import { NoteFolder } from "../adapters/note-folder.ts";
 import { isSafeName, type Workspace, type Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
+import { fileOf, missing, pagesIn } from "./pages.ts";
 import type { Link, NoteLinks } from "./store.ts";
 
 type Deps = { library: Pick<LibraryStore, "getBook">; workspaces: Pick<Workspaces, "of">; links: NoteLinks; dataDir: string };
@@ -29,47 +30,56 @@ export class NoteFolderService {
     const links = this.#linksOf(bookId, space);
     const view = { folder, problem: null, links: [], lastFolder: links[0]?.path.split("/").slice(0, -1).join("/") ?? "" };
     if (folder === null) return view;
-    const there = new NoteFolder(folder);
     try {
-      return { ...view, links: links.map((link) => ({ page: link.page, path: link.path, state: stateOf(link, space.versionOf(noteFile(link.page)), versionThere(there, link.path)) })) };
+      const there = this.#folder();
+      return { ...view, links: links.map(({ file, ...link }) => ({ page: link.page, path: link.path, state: stateOf(link, space.versionOf(file), versionThere(there, link.path)) })) };
     } catch (error) {
-      if (error instanceof WlError && error.category === "resource") return { ...view, problem: error.message };
+      if (error instanceof WlError) return { ...view, problem: error.message };
       throw error;
     }
   }
 
-  find(words: string): FolderFound { return this.#folder().find(words); }
+  async find(words: string): Promise<FolderFound> { return this.#folder().find(words); }
 
   /** Null when there is no such file. */
   there(path: string): FolderFile | null { return this.#folder().read(path); }
 
-  async send(bookId: string, page: string, { path, base, seen }: SendNote): Promise<void> {
+  async send(bookId: string, name: string, { path, base, seen }: SendNote): Promise<void> {
     const folder = this.#folder();
     const space = this.#space(bookId);
-    const now = this.#current(space, page, base);
+    const { page, text, version } = this.#current(space, name, base);
+    const { links } = this.#deps;
     const place = folder.place(path);
     const link = this.#free(bookId, space, page, place);
     const there = folder.versionOf(place);
-    if (there !== now.version) {
-      const expected = seen !== undefined ? seen : link && samePage(link.path, place) ? link.version : null;
-      if (there !== expected) throw changedThere(place);
-      if (there !== null) this.#keep(folder, space, place, there);
-      await folder.replace(place, now.text, there);
+    if (there === version) return links.set(bookId, { page, path: place, version });
+    const expected = seen !== undefined ? seen : link && samePage(link.path, place) ? link.version : null;
+    if (there !== expected) throw changedThere(place);
+    if (there !== null) this.#keep(folder, space, place, there);
+    // Linked before the file is written, which may take a while: the link then follows the page when that is renamed or
+    // removed meanwhile, and no other page can take the place.
+    links.set(bookId, { page, path: place, version: there ?? version });
+    try {
+      await folder.replace(place, text, there);
+    } catch (error) {
+      const holder = links.of(bookId).find((known) => known.path === place);
+      if (holder && link) links.set(bookId, { ...link, page: holder.page });
+      else if (holder) links.remove(bookId, holder.page);
+      throw error;
     }
-    // The page may have been renamed or removed while the file was held by another program.
-    if (space.versionOf(noteFile(page)) !== null) this.#deps.links.set(bookId, { page, path: place, version: now.version });
+    links.settle(bookId, place, version);
   }
 
   /** Replaces the page by what the file says. */
-  adopt(bookId: string, page: string, { path, base, seen }: AdoptNote): void {
-    const file = this.there(path);
-    if (file?.version !== seen) throw changedThere(path);
+  adopt(bookId: string, name: string, { path, base, seen }: AdoptNote): void {
+    const there = this.there(path);
+    if (there?.version !== seen) throw changedThere(path);
     const space = this.#space(bookId);
-    this.#current(space, page, base);
-    this.#free(bookId, space, page, file.path);
-    if (!space.freeze(noteFile(page))) throw missing();
-    space.save(noteFile(page), file.text);
-    this.#deps.links.set(bookId, { page, path: file.path, version: file.version });
+    const { page, file } = this.#current(space, name, base);
+    this.#free(bookId, space, page, there.path);
+    if (!space.freeze(file)) throw missing();
+    space.save(file, there.text);
+    this.#deps.links.set(bookId, { page, path: there.path, version: there.version });
   }
 
   /** Copies a file into a page of its own, or finds the page it became before. */
@@ -99,23 +109,29 @@ export class NoteFolderService {
     return links.find((link) => link.page === page);
   }
 
-  #current(space: Workspace, page: string, base: string): { version: string; text: string } {
-    const now = space.current(noteFile(page));
+  /** The page as it is written in WL, which must still be what the learner sees. */
+  #current(space: Workspace, name: string, base: string): { page: string; file: string; version: string; text: string } {
+    const file = fileOf(space, name);
+    const now = space.current(file);
     if (!now) throw missing();
     if (now.version !== base) throw new WlError("logic", "note_changed", "这一页刚被改过，请看过再写。");
-    return now;
+    return { page: notePage(file), file, version: now.version, text: now.text };
   }
 
-  /** Links of pages that are still there. */
-  #linksOf(bookId: string, space: Workspace): Link[] {
-    const pages = new Set(pagesIn(space));
-    return this.#deps.links.of(bookId).filter((link) => pages.has(link.page));
+  /** Links of pages that are still there, with the file of each. */
+  #linksOf(bookId: string, space: Workspace): (Link & { file: string })[] {
+    const files = new Map(pagesIn(space).map(({ page, file }) => [page, file]));
+    return this.#deps.links.of(bookId).flatMap((link) => {
+      const file = files.get(link.page);
+      return file === undefined ? [] : [{ ...link, file }];
+    });
   }
 
+  /** Checked every time: what lies at the place of the folder can change. */
   #folder(): NoteFolder {
     const folder = this.#deps.links.folder();
     if (folder === null) throw new WlError("logic", "note_folder_unset", "还没有设笔记文件夹。");
-    return new NoteFolder(folder);
+    return NoteFolder.open(folder, this.#deps.dataDir);
   }
 
   #space(bookId: string): Workspace { return this.#deps.workspaces.of(this.#deps.library.getBook(bookId).id); }
@@ -138,17 +154,14 @@ function versionThere(folder: NoteFolder, path: string): string | null {
   }
 }
 
-const pagesIn = (space: Workspace) => space.list().filter(({ name }) => isNote(name)).map(({ name }) => notePage(name));
-
 /** The name of the file, with a number when a page has it already. */
 function freeName(space: Workspace, path: string): string {
   const name = [...(path.split("/").at(-1) ?? "").replace(/\.md$/i, "")].slice(0, MAX_PAGE_NAME).join("").replace(/[. ]+$/, "");
   const start = isSafeName(noteFile(name)) && name ? name : "笔记";
   const pages = pagesIn(space);
   let page = start;
-  for (let n = 2; pages.some((known) => samePage(known, page)); n++) page = `${start} ${n}`;
+  for (let n = 2; pages.some((known) => samePage(known.page, page)); n++) page = `${start} ${n}`;
   return page;
 }
 
-const missing = () => new WlError("data", "note_missing", "找不到这一页笔记，可能已经改名或删除。");
 const changedThere = (place: string) => new WlError("logic", "folder_file_changed", `笔记文件夹里的 ${place} 和 WL 记得的不一样。`);

@@ -12,7 +12,7 @@ export function noteFolderRoutes({ folder }: { folder: NoteFolderService }): Hon
       folder.setFolder((await readBody(c, Chosen)).folder);
       return c.body(null, 204);
     })
-    .get("/note-folder/files", (c) => c.json(folder.find(c.req.query("words") ?? "")))
+    .get("/note-folder/files", async (c) => c.json(await folder.find(c.req.query("words") ?? "")))
     .get("/note-folder/file", (c) => c.json(folder.there(check(z.string(), c.req.query("path")))))
     .get("/books/:id/note-links", (c) => c.json(folder.view(c.req.param("id"))))
     .post("/books/:id/notes/:name/send", async (c) => {

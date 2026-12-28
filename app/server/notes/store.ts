@@ -34,6 +34,11 @@ export class NoteLinks {
       .run(bookId, page, path, version, new Date().toISOString()));
   }
 
+  /** Sets what the page of a file, if it still has one, has in common with it. */
+  settle(bookId: string, path: string, version: string): void {
+    write(() => this.#db.prepare("UPDATE note_links SET version = ? WHERE book_id = ? AND path = ?").run(version, bookId, path));
+  }
+
   rename(bookId: string, from: string, to: string): void {
     if (from === to) return;
     write(() => transaction(this.#db, () => {

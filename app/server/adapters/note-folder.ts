@@ -9,10 +9,12 @@ import { contentOf, follow, hashOf, isSafePart, MAX_BYTES } from "./files.ts";
 
 const MAX_PATH = 400;
 const MAX_FOUND = 50;
-/** A folder larger than this is searched only in part, so that WL does not stand still. */
+/** A folder larger than this is searched only in part, so that nobody waits for long. */
 const MAX_LOOKED = 20_000;
 /** What Windows answers while a virus scanner or a sync client holds a file. */
 const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
+/** How long a search may go on, for folders on slow drives. */
+const SEARCH_MS = 5000;
 const PATIENCE_MS = 1000;
 const PAUSE_MS = 60;
 
@@ -20,43 +22,55 @@ export class NoteFolder {
   readonly #folder: string;
   readonly #rename: (from: string, to: string) => void;
 
-  constructor(folder: string, rename: (from: string, to: string) => void = fs.renameSync) {
+  constructor(folder: string, rename: (from: string, to: string) => void = (from, to) => { fs.renameSync(from, to); }) {
     this.#folder = folder;
     this.#rename = rename;
   }
 
-  /** The real place of a folder the learner has typed. Apart from WL's own data, or the AI's workspace could lie in it. */
+  /** The real place of a folder the learner has typed. */
   static check(typed: string, dataDir: string): string {
     const folder = typed.trim();
     if (!path.isAbsolute(folder)) throw bad("请填完整路径，例如 D:\\Obsidian\\学习。");
     if (!isFolder(folder)) throw bad("找不到这个文件夹。");
-    const real = fs.realpathSync(folder);
-    const data = fs.existsSync(dataDir) ? fs.realpathSync(dataDir) : path.resolve(dataDir);
-    if (holds(real, data) || holds(data, real)) throw bad("不能用 WL 存放数据的文件夹，也不能用包含它的文件夹。");
-    return real;
+    return apart(folder, dataDir);
+  }
+
+  /** The folder chosen before, if it is there and still lies apart from WL's data. */
+  static open(folder: string, dataDir: string): NoteFolder {
+    if (!isFolder(folder)) throw gone();
+    return new NoteFolder(apart(folder, dataDir));
   }
 
   /** The Markdown files whose path has all of the words, and every folder. `more`: not all could be listed. */
-  find(words: string): FolderFound {
+  async find(words: string): Promise<FolderFound> {
     this.#mustExist();
     const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
     const files: string[] = [];
     const folders: string[] = [];
-    const waiting = [""];
+    const end = performance.now() + SEARCH_MS;
     let looked = 0;
-    let missed = false;
+    let more = false;
+    const waiting = [""];
     for (let at = waiting.shift(); at !== undefined; at = waiting.shift()) {
-      const entries = entriesOf(path.join(this.#folder, at));
-      if (!entries) { missed = true; continue; }
+      if (looked > MAX_LOOKED || performance.now() > end) { more = true; break; }
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(path.join(this.#folder, at), { withFileTypes: true });
+      } catch (error) {
+        if (!at) throw failed(error);
+        more = true;   // one folder that may not be read does not end the search
+        continue;
+      }
+      looked += entries.length;
       for (const entry of entries) {
-        if (++looked > MAX_LOOKED) return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: true };
         if (entry.name.startsWith(".") || !isSafePart(entry.name)) continue;
         const name = at ? `${at}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) { folders.push(name); waiting.push(name); }
+        if (name.length > MAX_PATH) more = true;
+        else if (entry.isDirectory()) { folders.push(name); waiting.push(name); }
         else if (entry.isFile() && isMarkdown(name) && wanted.every((word) => name.toLowerCase().includes(word))) files.push(name);
       }
     }
-    return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: missed || files.length > MAX_FOUND };
+    return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: more || files.length > MAX_FOUND };
   }
 
   /** The path as the folder writes it. Fails for one that cannot be used. */
@@ -116,7 +130,7 @@ export class NoteFolder {
   }
 
   #mustExist(): void {
-    if (!isFolder(this.#folder)) throw new WlError("resource", "note_folder_missing", "打不开笔记文件夹。它可能被移走了，或者所在的磁盘没有连上。", { retryable: true });
+    if (!isFolder(this.#folder)) throw gone();
   }
 
   #locate(name: string): { path: string; file: string } {
@@ -146,24 +160,27 @@ function holds(outer: string, inner: string): boolean {
   return way !== ".." && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way);
 }
 
-function entriesOf(folder: string): fs.Dirent[] | null {
-  try {
-    return fs.readdirSync(folder, { withFileTypes: true });
-  } catch {
-    return null;   // one folder that may not be read does not end the search
-  }
+/** The real place of a folder. It must not hold WL's data nor lie in it, or the AI's workspace could be reached through it. */
+function apart(folder: string, dataDir: string): string {
+  return reading(() => {
+    const real = fs.realpathSync(folder);
+    const data = fs.existsSync(dataDir) ? fs.realpathSync(dataDir) : path.resolve(dataDir);
+    if (holds(real, data) || holds(data, real)) throw bad("不能用 WL 存放数据的文件夹，也不能用包含它的文件夹。");
+    return real;
+  });
 }
 
 function reading<T>(work: () => T): T {
   try {
     return work();
   } catch (error) {
-    throw failed(error);
+    throw error instanceof WlError ? error : failed(error);
   }
 }
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
 const bad = (why: string) => new WlError("data", "bad_note_folder", why);
+const gone = () => new WlError("resource", "note_folder_missing", "打不开笔记文件夹。它可能被移走了，或者所在的磁盘没有连上。", { retryable: true });
 const outside = (name: string) => new WlError("data", "outside_note_folder", `不能用这个位置：${JSON.stringify(name.slice(0, 80))}。只能是笔记文件夹里的 .md 文件，例如 网络/ARP.md。`);
 const changed = (name: string) => new WlError("logic", "folder_file_changed", `笔记文件夹里的 ${name} 和 WL 记得的不一样。`);
 const failed = (cause: unknown) => new WlError("resource", "note_folder_failed", "读写笔记文件夹时出错，请检查权限和磁盘空间。", { retryable: true, cause });

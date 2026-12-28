@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { NoteFolder } from "../server/adapters/note-folder.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
@@ -80,20 +80,20 @@ test("what is no text or too large is not read", async () => {
   expect(fs.existsSync(path.join(dir, "new.md"))).toBe(false);
 });
 
-test("files are found by any part of their path; hidden folders, links and other kinds are left out", () => {
+test("files are found by any part of their path; hidden folders, links and other kinds are left out", async () => {
   const { folder, put, dir } = setup();
   for (const name of ["网络/ARP.md", "网络/arp 缓存.MD", "组成/arp.txt", ".obsidian/arp.md", "组成/.trash/arp.md", "TCP.md"]) put(name, "x");
   fs.symlinkSync(path.join(dir, "网络"), path.join(dir, "link"), "junction");
-  expect(folder.find("Arp 网络")).toEqual({ files: ["网络/ARP.md", "网络/arp 缓存.MD"], folders: ["组成", "网络"].toSorted(), more: false });
-  expect(folder.find("").files.toSorted()).toEqual(["TCP.md", "网络/ARP.md", "网络/arp 缓存.MD"].toSorted());
+  expect(await folder.find("Arp 网络")).toEqual({ files: ["网络/ARP.md", "网络/arp 缓存.MD"], folders: ["组成", "网络"].toSorted(), more: false });
+  expect((await folder.find("")).files.toSorted()).toEqual(["TCP.md", "网络/ARP.md", "网络/arp 缓存.MD"].toSorted());
 });
 
-test("only the first fifty are listed, and there is a word about the rest", () => {
+test("only the first fifty are listed, and there is a word about the rest", async () => {
   const { folder, put } = setup();
   for (let i = 0; i < 51; i++) put(`n${String(i).padStart(2, "0")}.md`, "x");
-  expect(folder.find("n")).toMatchObject({ more: true });
-  expect(folder.find("n").files).toHaveLength(50);
-  expect(folder.find("n0")).toMatchObject({ more: false });
+  expect(await folder.find("n")).toMatchObject({ more: true });
+  expect((await folder.find("n")).files).toHaveLength(50);
+  expect(await folder.find("n0")).toMatchObject({ more: false });
 });
 
 test("a file that is not as expected is left alone", async () => {
@@ -140,7 +140,33 @@ test("a file that stays held is given up after a second, and one that cannot be 
 test("a folder that is not there is not mistaken for one without the file", async () => {
   const { folder, dir } = setup();
   fs.rmdirSync(dir);
-  for (const attempt of [() => folder.read("a.md"), () => folder.versionOf("a.md"), () => folder.find("a")]) expect(attempt).toThrow(code("note_folder_missing"));
+  for (const attempt of [() => folder.read("a.md"), () => folder.versionOf("a.md")]) expect(attempt).toThrow(code("note_folder_missing"));
+  await expect(folder.find("a")).rejects.toThrow(code("note_folder_missing"));
   await expect(folder.replace("a.md", "x", null)).rejects.toThrow(code("note_folder_missing"));
   expect(fs.existsSync(dir)).toBe(false);
+});
+
+test("a folder that may not be read is told of; one inside it is only left out", async () => {
+  const { folder, put, dir } = setup();
+  put("a.md", "x");
+  put("锁/b.md", "x");
+  const real = fs.promises.readdir;
+  let closed = path.join(dir, "锁");
+  vi.spyOn(fs.promises, "readdir").mockImplementation(((at: string, options: { withFileTypes: true }) =>
+    at === closed ? Promise.reject(Object.assign(new Error("no"), { code: "EACCES" })) : real(at, options)) as unknown as typeof real);
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  expect(await folder.find("")).toEqual({ files: ["a.md"], folders: ["锁"], more: true });
+  closed = dir;
+  await expect(folder.find("")).rejects.toThrow(code("note_folder_failed"));
+});
+
+test("a search lets other work go on, and ends when the folder is slow", async () => {
+  const { folder, put } = setup();
+  put("a/b/c.md", "x");
+  const real = fs.promises.readdir;
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.spyOn(fs.promises, "readdir").mockImplementation((async (at: string, options: { withFileTypes: true }) => { now += 4000; return real(at, options); }) as unknown as typeof real);
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  expect(await folder.find("")).toEqual({ files: [], folders: ["a", "a/b"], more: true });
 });
