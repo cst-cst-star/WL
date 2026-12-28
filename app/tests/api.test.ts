@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { api } from "../web/api.ts";
+import { api, checkFile } from "../web/api.ts";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -29,4 +29,16 @@ test.each([["stalls", "timeout"], ["breaks off", "offline"]])("an answer that %s
   const ended = expect(api.listBooks()).rejects.toMatchObject({ code, retryable: true });
   await vi.advanceTimersByTimeAsync(31_000);
   await ended;
+});
+
+test("a file is asked for before it is run", async () => {
+  const file = { name: "图/arp.html", version: "b".repeat(64) };
+  const ask = vi.fn(() => Promise.resolve(new Response("<!doctype html><p>1</p>")));
+  vi.stubGlobal("fetch", ask);
+  await expect(checkFile(file)).resolves.toBeNull();
+  expect(ask).toHaveBeenCalledWith(`/api/files/${file.version}/${encodeURIComponent(file.name)}`, expect.objectContaining({ method: "GET" }));
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ error: { code: "not_found", message: "找不到这个文件。", retryable: false } }, { status: 404 })));
+  await expect(checkFile(file)).rejects.toMatchObject({ code: "not_found", message: "找不到这个文件。" });
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+  await expect(checkFile(file)).rejects.toMatchObject({ code: "offline" });
 });

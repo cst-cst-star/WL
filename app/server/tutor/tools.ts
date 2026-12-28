@@ -118,6 +118,7 @@ function fileTools(workspace: Files, on: Reports, define: Define): AgentTool[] {
     define("read_file", "The text of a file in your workspace. A long one comes in parts.", z.object({ name: z.string(), part: Part }), ({ name }) => ({ kind: "read", name }), ({ name, part }) => partOf(workspace.read(name), part)),
     define("write_file", "Writes a text file in your workspace, replacing one of the same name. To show an HTML page or an SVG picture in the answer, put ![title](name) on a line of its own "
       + "where it belongs. An HTML page must be a single file with its styles and scripts inside: it runs without network access and cannot load anything. "
+      + "The learner starts it in a frame as wide as the text and 416 pixels high, which can fill the screen, so its layout should adapt to its size. "
       + "Flowcharts, sequence diagrams and the like need no file: a fenced code block with the language mermaid in the answer is drawn as a diagram.",
       z.object({ name: z.string().describe("A path inside the workspace, such as arp.html"), content: z.string() }), ({ name }) => ({ kind: "write", name }), ({ name, content }) => {
         const file = workspace.write(name, content);

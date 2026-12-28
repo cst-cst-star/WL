@@ -67,8 +67,11 @@ function events(threadId: string, onEvent: (event: StudyEvent) => void, onTroubl
 
 /** A file as it was when an answer was written. It runs by itself in a tab, apart from WL. */
 export const versionUrl = ({ name, version }: FileRef) => `/api/files/${version}/${encodeURIComponent(name)}`;
-/** A file as the picture it is. The address above opens a page around it instead. */
-export const pictureUrl = (file: FileRef) => `${versionUrl(file)}/content`;
+/** The file itself, for a picture or a frame in an answer. The address above opens a page around it instead. */
+export const contentUrl = (file: FileRef) => `${versionUrl(file)}/content`;
+
+/** Fails with the reason when a file cannot be opened, which a frame would not tell. The answer is a page, not JSON, hence null. */
+export const checkFile = ({ name, version }: FileRef) => call(z.null(), "GET", `/files/${version}/${encodeURIComponent(name)}`);
 
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),

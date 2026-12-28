@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Message, Section, SelectionInput, StudyEvent, Thread } from "../shared/contracts.ts";
 import { ApiFailure, type Api, type Attached } from "../web/api.ts";
 import { Chat } from "../web/Chat.tsx";
+import { quoteOf } from "../web/Conversation.tsx";
 import { Markdown } from "../web/Markdown.tsx";
 
 const SECTION: Section = { id: "s", bookId: "b", title: "4.2 寻址方式", level: 1, order: 0, startPage: 2, endPage: 3, source: "outline" };
@@ -99,8 +100,9 @@ test("files an answer points to open as they were then; others stay words", () =
   expect(container.querySelectorAll("a")).toHaveLength(1);
   expect(container.textContent).toContain("没有");
   rerender(<Markdown text={text} files={files} />);
-  const links = [...container.querySelectorAll("a")];
-  expect(links.map((link) => link.textContent)).toEqual(["过程", "打开", "网页"]);
+  const links = [...container.querySelectorAll<HTMLAnchorElement>("a:not(.demo a)")];
+  expect(links.map((link) => link.textContent)).toEqual(["打开", "网页"]);
+  expect(screen.getAllByRole("button", { name: "运行" })).toHaveLength(1);
   expect(new URL(links[0]?.href ?? "").pathname).toBe(`/api/files/${"b".repeat(64)}/${encodeURIComponent("图/arp.html")}`);
   for (const link of links) expect([link.target, link.rel]).toEqual(["_blank", expect.stringContaining("noopener")]);
   expect(container.querySelector("img, iframe")).toBeNull();
@@ -112,8 +114,9 @@ test("an SVG the AI wrote is shown where the answer puts it", () => {
   const { container } = render(<Markdown text={"![三次握手](tcp.svg)\n\n[打开](tcp.svg) ![过程](arp.html) ![没有](none.svg)"} files={files} />);
   const pictures = [...container.querySelectorAll("img")];
   expect(pictures.map((picture) => [picture.alt, new URL(picture.src).pathname])).toEqual([["三次握手", `/api/files/${svg.version}/tcp.svg/content`]]);
-  expect([...container.querySelectorAll("a")].map((link) => [link.textContent, new URL(link.href).pathname])).toEqual([
-    ["打开", `/api/files/${svg.version}/tcp.svg`], ["过程", `/api/files/${"b".repeat(64)}/arp.html`]]);
+  expect([...container.querySelectorAll<HTMLAnchorElement>("a:not(.demo a)")].map((link) => [link.textContent, new URL(link.href).pathname])).toEqual([
+    ["打开", `/api/files/${svg.version}/tcp.svg`]]);
+  expect(screen.getByRole("button", { name: "运行" })).toBeTruthy();
   expect(container.textContent).toContain("没有");
 });
 
@@ -194,6 +197,14 @@ test("words of an answer can go to the main conversation or start a side questio
   expect(api.ask).toHaveBeenCalledWith("main", "讲解选中的内容", quote, 7);
   await userEvent.click(screen.getByRole("button", { name: "侧问" }));
   expect(api.openSide).toHaveBeenCalledWith("s", quote);
+});
+
+test("words marked across a page leave its buttons out", () => {
+  const { container } = render(<div data-answer="m"><Markdown text={"前文\n\n![过程](arp.html)\n\n后文"} files={[{ name: "arp.html", version: "b".repeat(64) }]} /></div>);
+  expect(screen.getByRole("button", { name: "运行" })).toBeTruthy();
+  const selected = getSelection();
+  selected?.selectAllChildren(container.firstElementChild!);
+  expect(quoteOf(selected)?.quote.replace(/\s+/g, " ").replace("前文后文", "前文 后文")).toBe("前文 后文");
 });
 
 test("without anything picked, a question can go either way too, but has to be typed", async () => {
