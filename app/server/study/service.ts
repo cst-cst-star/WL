@@ -1,5 +1,5 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -142,7 +142,7 @@ export class StudyService {
   }
 
   #start(thread: Thread, messageId: string, before: Work): void {
-    const running: Running = { thread, messageId, now: NOTHING, before, rounds: 0, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
+    const running: Running = { thread, messageId, now: { ...NOTHING, steps: changesIn(before) }, before, rounds: 0, abort: new AbortController(), unsaved: null, ended: Promise.resolve() };
     this.#running.set(thread.id, running);
     this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
     running.ended = this.#answer(running);
@@ -327,6 +327,9 @@ export class StudyService {
 
 const stopped = () => new WlError("logic", "stopped", "已停止。");
 const longer = ({ now, before }: Running): Work =>
-  now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now : before;
+  now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now
+    : { ...before, steps: [...before.steps, ...changesIn(now).slice(changesIn(before).length)] };
+/** Notes stay changed when an answer is tried again, so these steps outlive the attempt that made them. */
+const changesIn = ({ steps }: Work): Step[] => steps.filter((step) => step.kind === "write" && step.change);
 
 const withFile = (files: FileRef[], file: FileRef): FileRef[] => [...files.filter(({ name }) => name !== file.name), file];

@@ -1,6 +1,6 @@
 import { filesIn } from "../../shared/files.ts";
 import type { Note, NoteChange, NoteInfo, SaveNote } from "../../shared/contracts.ts";
-import { isNote, noteFile, notePage } from "../../shared/notes.ts";
+import { isNote, noteFile, notePage, samePage } from "../../shared/notes.ts";
 import { isSafeName, type Workspace, type Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -37,8 +37,10 @@ export class NotesService {
       return this.#note(space, page, file);
     }
     const file = pagesIn(space).find((known) => known.page === page)?.file;
-    if (!file || space.versionOf(file) !== base) {
+    // Read whole, so that a file which could not be kept is never replaced.
+    if (!file || space.current(file)?.version !== base) {
       space.keep(text);   // whichever text the learner chooses, the other one is not lost
+      if (file) space.freeze(file);
       throw changed();
     }
     space.save(file, text);
@@ -58,7 +60,8 @@ export class NotesService {
   remove(bookId: string, page: string): void {
     const space = this.#space(bookId);
     const file = fileOf(space, page);
-    space.freeze(file);
+    space.current(file);   // fails for a file that is too large to be kept
+    if (!space.freeze(file)) throw missing();
     space.remove(file);
   }
 
@@ -90,13 +93,13 @@ function fileOf(space: Workspace, page: string): string {
   return found.file;
 }
 
-/** The file for a new name. Names that differ only in their case are one file on Windows, so they are the same everywhere. */
+/** The file for a new name. Folders are written with "/" alone, so that a page has one name. */
 function freeFile(space: Workspace, page: string, mine?: string): string {
   const file = noteFile(page);
-  if (!isSafeName(page) || !isSafeName(file)) {
-    throw new WlError("data", "bad_note_name", "这个页名不能用。不要超过 140 个字，不要用 < > : \" | ? *，也不要以点或空格结尾。");
+  if (page.includes("\\") || !isSafeName(page) || !isSafeName(file)) {
+    throw new WlError("data", "bad_note_name", "这个页名不能用。不要超过 140 个字，不要用 < > : \" | ? * \\，也不要以点或空格结尾。");
   }
-  if (pagesIn(space).some((known) => known.file !== mine && known.page.toLowerCase() === page.toLowerCase())) {
+  if (pagesIn(space).some((known) => known.file !== mine && samePage(known.page, page))) {
     throw new WlError("logic", "note_exists", `已经有一页叫“${page}”了，请换个名字。`);
   }
   return file;

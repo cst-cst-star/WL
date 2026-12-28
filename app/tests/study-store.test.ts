@@ -70,3 +70,19 @@ test("past conversations are listed in the order they began, without the ones ne
   expect(store.pastConversations("b").map(({ thread, sectionTitle, messages }) => [thread.id, sectionTitle, messages.length]))
     .toEqual([["main", "第一节", 2], ["side", "第一节", 1]]);
 });
+
+test("a database of version 7 keeps what its messages were about", () => {
+  const file = path.join(tempDir(), "wl.db");
+  const old = new DatabaseSync(file);
+  for (const sql of MIGRATIONS.slice(0, 7)) old.exec(sql);
+  old.exec(`PRAGMA user_version = 7;
+    INSERT INTO books (id, title, path, sha256, page_count, kind, added_at) VALUES ('b', '网络', '/b.pdf', 'x', 9, 'text', '2026');
+    INSERT INTO sections VALUES ('s', 'b', '第一节', 1, 0, 1, 3, 'outline');
+    INSERT INTO threads (id, section_id, kind, ord) VALUES ('main', 's', 'main', 0);
+    INSERT INTO messages (id, thread_id, ord, role, text, status, steps) VALUES ('a', 'main', 0, 'assistant', '答', 'done', '[{"kind":"write","name":"arp.html","failed":false}]');
+    INSERT INTO messages (id, thread_id, ord, role, text, status, page, quoted_id, quote) VALUES ('q', 'main', 1, 'user', '问', 'done', 7, 'a', '答');`);
+  old.close();
+  const store = open(file);
+  expect(store.messages("main")).toMatchObject([{ text: "答", steps: [{ kind: "write", name: "arp.html", failed: false }] }, { text: "问", quote: { messageId: "a", quote: "答" } }]);
+  expect(store.viewed("q")).toEqual({ page: 7, note: null });
+});

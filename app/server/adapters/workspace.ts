@@ -21,7 +21,7 @@ export interface Workspace {
   freeze(name: string): FileRef | null;
   /** The file as it is now, down to the mark some files begin with. Null when there is none. */
   current(name: string): { name: string; version: string; text: string } | null;
-  /** The version a file has now, without keeping it. Null when there is none, or it is too large. */
+  /** The version a file has now, without keeping it. Null when there is none. One that is too large gets a stand-in, which changes when it does. */
   versionOf(name: string): string | null;
   /** Like write, but the new text is not kept as a version. Returns the version it would be. */
   save(name: string, content: string): string;
@@ -107,7 +107,9 @@ class Folder implements Workspace {
 
   versionOf(name: string): string | null {
     const at = this.#exists(name);
-    const content = at && sizeOf(at.file) <= MAX_BYTES ? contentOf(at.file) : null;
+    const stat = at && fs.statSync(at.file, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return null;
+    const content = stat.size > MAX_BYTES ? Buffer.from(`too large: ${stat.size}, ${stat.mtimeMs}`) : contentOf(at?.file ?? "");
     return content && hashOf(content);
   }
 
@@ -137,12 +139,14 @@ class Folder implements Workspace {
     saving(() => fs.rmSync(file, { force: true }), "再试一次");
   }
 
-  #put<T>(name: string, content: string, then: (name: string, bytes: Buffer) => T): T {
+  /** `first` runs before the file changes: a version that cannot be kept must not leave a change nobody can take back. */
+  #put<T>(name: string, content: string, first: (name: string, bytes: Buffer) => T): T {
     const at = this.#locate(name);
     const bytes = Buffer.from(content);
     if (bytes.length > MAX_BYTES) throw tooLarge();
     if (fs.existsSync(at.file) && !fs.statSync(at.file).isFile()) throw refused(name);
     return saving(() => {
+      const result = first(at.name, bytes);
       fs.mkdirSync(path.dirname(at.file), { recursive: true });
       // Replaced, not changed in place: the old file may be shared with another folder (a hard link).
       const partial = path.join(path.dirname(at.file), `.${randomUUID()}.partial`);
@@ -152,7 +156,7 @@ class Folder implements Workspace {
       } finally {
         fs.rmSync(partial, { force: true });
       }
-      return then(at.name, bytes);
+      return result;
     }, "再试一次");
   }
 

@@ -461,3 +461,29 @@ test("what the AI did to a note is stored with its answer", async () => {
   await settle();
   expect(store.message(assistantMessageId).steps).toEqual([{ kind: "write", name: "notes/ARP.md", failed: false, change: { before: null, after: expect.stringMatching(/^[0-9a-f]{64}$/) as string } }]);
 });
+
+test("a change of a note stays with the answer when it is tried again, whichever attempt is shown", async () => {
+  const { service, section, asked } = await study();
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, { text: "记", selection: null, quote: null, page: 1 });
+  const cut = () => new WlError("network", "stream_interrupted", "断开了。", { retryable: true });
+  const pages = () => service.messages(id)[1]?.steps.flatMap((step) => step.kind === "write" && step.change ? [step.name] : []);
+  await settle();
+  asked[0]?.use("write_file", { name: "notes/一.md", content: "一" });
+  asked[0]?.say("一段比较长的话。"); asked[0]?.fail(cut());
+  await settle();
+  service.retry(assistantMessageId);
+  await settle();
+  expect(pages()).toEqual(["notes/一.md"]);
+  asked[1]?.use("write_file", { name: "notes/二.md", content: "二" });
+  asked[1]?.say("短。"); asked[1]?.fail(cut());
+  await settle();
+  expect(service.messages(id)[1]?.text).toBe("一段比较长的话。");
+  expect(pages()).toEqual(["notes/一.md", "notes/二.md"]);
+  service.retry(assistantMessageId);
+  await settle();
+  asked[2]?.say("完整的回答。"); asked[2]?.done();
+  await settle();
+  expect(service.messages(id)[1]).toMatchObject({ text: "完整的回答。", status: "done" });
+  expect(pages()).toEqual(["notes/一.md", "notes/二.md"]);
+});

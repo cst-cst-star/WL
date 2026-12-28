@@ -4,7 +4,7 @@ import { NoteChange, SaveNote } from "../../shared/contracts.ts";
 import type { NotesService } from "../notes/service.ts";
 import { readBody } from "./respond.ts";
 
-const NewName = z.object({ to: z.string().trim() });
+const NewName = z.object({ to: z.string() });
 
 export function noteRoutes({ notes }: { notes: NotesService }): Hono {
   return new Hono()

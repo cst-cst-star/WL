@@ -86,6 +86,14 @@ test("writing replaces a file instead of changing one that is shared with anothe
   expect(space.list().map(({ name }) => name)).toEqual(["a.txt"]);
 });
 
+test("a file changes only after its new version is kept", () => {
+  const { dir, space } = setup();
+  space.save("a.md", "旧");
+  writeFile(dir, "file-versions", "in the way");   // no version can be kept
+  expect(() => space.write("a.md", "新")).toThrow(code("store_failed"));
+  expect(space.read("a.md")).toBe("旧");
+});
+
 test("a file that is too large is refused before it is read", () => {
   const { space } = setup();
   space.write("a.txt", "x");

@@ -174,12 +174,14 @@ test("one place of a file is changed, and the rest stays", () => {
   const { run, workspace, files, steps } = setup();
   workspace.write("a.md", "甲乙丙乙");
   const edit = (old_text: string, new_text: string) => run("edit_file", { name: "a.md", old_text, new_text });
-  for (const [old_text, reason] of [["乙", /2 times/], ["丁", /not in/], ["", /old_text/]] as const) {
+  for (const [old_text, reason] of [["乙", /more than once/], ["丁", /not in/], ["", /old_text/]] as const) {
     const refused = edit(old_text, "x");
     expect(refused.failed).toBe(true);
     expect(refused.text).toMatch(reason);
   }
   expect(workspace.read("a.md")).toBe("甲乙丙乙");
+  workspace.write("b.md", "aaa");
+  expect(run("edit_file", { name: "b.md", old_text: "aa", new_text: "X" })).toMatchObject({ failed: true });   // it begins at two places
   expect(edit("甲乙", "$&$1").failed).toBe(false);
   expect(workspace.read("a.md")).toBe("$&$1丙乙");
   expect(files).toEqual([workspace.freeze("a.md")]);
@@ -269,4 +271,12 @@ test("the note that is open is marked, and what notes are is said without how to
   const said = (name: string) => tools.find((tool) => tool.name === name)?.description;
   expect(said("list_files")).toContain("notes/ holds the learner's notes");
   for (const name of ["write_file", "edit_file"]) expect(said(name)).toContain("read first");
+});
+
+test("there is one page for a name, however its case or ending is written", () => {
+  const { run, workspace } = setup();
+  workspace.save("notes/ARP.md", "一");
+  for (const name of ["notes/ARP.MD", "notes/arp.md"]) expect(run("write_file", { name, content: "二" })).toMatchObject({ failed: true, text: expect.stringContaining("notes/ARP.md") as string });
+  expect(workspace.list().map(({ name }) => name)).toEqual(["notes/ARP.md"]);
+  expect(workspace.read("notes/ARP.md")).toBe("一");
 });

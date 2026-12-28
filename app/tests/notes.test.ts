@@ -27,11 +27,11 @@ test("a page is saved only over the version it was read as", () => {
   expect(notes.read("b", "ARP")).toEqual({ name: "ARP", text: "二", version: second.version, files: [] });
   expect(() => notes.save("b", "ARP", { text: "三", base: first.version })).toThrow(code("note_changed"));
   expect(space.read("notes/ARP.md")).toBe("二");
-  expect(kept()).toEqual(["三"]);
+  expect(kept().toSorted()).toEqual(["三", "二"].toSorted());   // the learner may choose either
   space.remove("notes/ARP.md");
   expect(() => notes.save("b", "ARP", { text: "四", base: second.version })).toThrow(code("note_changed"));
   expect(space.current("notes/ARP.md")).toBeNull();
-  expect(kept().toSorted()).toEqual(["三", "四"].toSorted());
+  expect(kept().toSorted()).toEqual(["三", "二", "四"].toSorted());
 });
 
 test("a new page never replaces one that is there", () => {
@@ -98,7 +98,7 @@ test("undoing brings back the page as it was, unless it has changed since", () =
   expect(notes.read("b", "ARP").text).toBe("x");
 });
 
-test.each(["a:b", "..", "../x", "CON", "x.", "x ", "", "a//b", "/a", "长".repeat(200)])("%j is no name for a page, and the reason fits", (name) => {
+test.each(["a:b", "a\\b", "..", "../x", "CON", "x.", "x ", "", "a//b", "/a", "长".repeat(200)])("%j is no name for a page, and the reason fits", (name) => {
   const { notes, space } = setup();
   const { version } = notes.save("b", "ARP", { text: "一", base: null });
   for (const attempt of [() => notes.save("b", name, { text: "x", base: null }), () => notes.rename("b", "ARP", name)]) {
@@ -107,4 +107,17 @@ test.each(["a:b", "..", "../x", "CON", "x.", "x ", "", "a//b", "/a", "长".repea
   }
   expect(notes.list("b")).toEqual([{ name: "ARP", version }]);
   expect(space.list()).toHaveLength(1);
+});
+
+test("a page that has grown too large is shown, but neither replaced nor removed, because it could not be kept", () => {
+  const { notes, space } = setup();
+  const { version } = notes.save("b", "ARP", { text: "一", base: null });
+  const file = path.join(space.folder, "notes", "ARP.md");
+  fs.truncateSync(file, 3 * 1024 * 1024);
+  const [listed] = notes.list("b");
+  expect(listed?.name).toBe("ARP");
+  expect(listed?.version).not.toBe(version);
+  for (const attempt of [() => notes.read("b", "ARP"), () => notes.remove("b", "ARP"), () => notes.save("b", "ARP", { text: "二", base: version }),
+    () => notes.save("b", "ARP", { text: "二", base: listed?.version ?? "" })]) expect(attempt).toThrow(code("file_too_large"));
+  expect(fs.statSync(file).size).toBe(3 * 1024 * 1024);
 });

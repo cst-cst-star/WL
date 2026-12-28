@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { blockText } from "../../shared/blocks.ts";
 import type { Block, Book, FileRef, NoteChange, Section, Step, ThreadKind } from "../../shared/contracts.ts";
-import { isNote, notePage } from "../../shared/notes.ts";
+import { isNote, notePage, samePage } from "../../shared/notes.ts";
 import { joinFormat, splitFormat } from "../../shared/text-format.ts";
 import type { Workspace } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
@@ -138,6 +138,8 @@ function fileTools(workspace: Files, openNote: string | null, on: Reports, defin
   const rewrite = (name: string, whole: boolean, make: (old: string | null) => string): Outcome => {
     const old = isNote(name) || !whole ? workspace.current(name) : null;
     const known = old && seen.get(old.name);
+    const same = !old && isNote(name) && workspace.list().find((file) => isNote(file.name) && samePage(notePage(file.name), notePage(name)));
+    if (same) throw new Refusal(`That is the page ${same.name}. Use this name for it.`);
     if (old && isNote(name)) {
       if (known?.version !== old.version) throw new Refusal(`The learner's note ${old.name} ${known ? "has changed since you read it" : "is already there"}. Read it with read_file first.`);
       if (whole && !known.whole) {
@@ -173,10 +175,11 @@ function fileTools(workspace: Files, openNote: string | null, on: Reports, defin
       ({ name, old_text, new_text }) => rewrite(name, false, (old) => {
         if (old === null) throw new Refusal(`There is no file ${JSON.stringify(name)} in the workspace. list_files lists them.`);
         const plain = (text: string) => old.includes("\r") ? text : text.replaceAll("\r\n", "\n");
-        const [before, after, ...more] = old.split(plain(old_text));
-        if (after === undefined) throw new Refusal(`old_text is not in ${name}. Copy it from read_file exactly.`);
-        if (more.length) throw new Refusal(`old_text occurs ${more.length + 1} times in ${name}. Take more of what is around it.`);
-        return before + plain(new_text) + after;
+        const passage = plain(old_text);
+        const at = old.indexOf(passage);
+        if (at < 0) throw new Refusal(`old_text is not in ${name}. Copy it from read_file exactly.`);
+        if (old.includes(passage, at + 1)) throw new Refusal(`old_text is in ${name} more than once. Take more of what is around it.`);
+        return old.slice(0, at) + plain(new_text) + old.slice(at + passage.length);
       })),
   ];
 }

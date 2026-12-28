@@ -28,7 +28,7 @@ test("a page is written, read, renamed, taken back and removed over HTTP", async
   expect(made).toMatchObject({ name: "网络/ARP", text: "一" });
   expect(await (await send("GET", "b/notes")).json()).toEqual([{ name: "网络/ARP", version: made.version }]);
   expect(await (await send("GET", ARP)).json()).toEqual(made);
-  expect(await (await send("POST", `${ARP}/rename`, { to: " ARP " })).json()).toEqual({ name: "ARP", version: made.version });
+  expect(await (await send("POST", `${ARP}/rename`, { to: "ARP" })).json()).toEqual({ name: "ARP", version: made.version });
   expect((await send("POST", "b/notes/ARP/undo", { before: null, after: made.version })).status).toBe(204);
   expect(await (await send("GET", "b/notes")).json()).toEqual([]);
   await send("PUT", ARP, { text: "一", base: null });
@@ -42,7 +42,7 @@ test("what is refused says why", async () => {
   const refusals: [string, string, unknown, number, string][] = [
     ["PUT", ARP, { text: "二", base: "0".repeat(64) }, 409, "note_changed"], ["PUT", ARP, { text: "二", base: null }, 409, "note_exists"],
     ["PUT", ARP, { text: "二", base: "x" }, 400, "bad_request"], ["PUT", "b/notes/a%3Ab", { text: "", base: null }, 400, "bad_note_name"],
-    ["DELETE", "b/notes/none", undefined, 404, "note_missing"], ["GET", "none/notes", undefined, 404, "book_missing"],
+    ["POST", `${ARP}/rename`, { to: "ARP " }, 400, "bad_note_name"], ["DELETE", "b/notes/none", undefined, 404, "note_missing"], ["GET", "none/notes", undefined, 404, "book_missing"],
   ];
   for (const [method, url, body, status, code] of refusals) {
     const response = await send(method, url, body);
