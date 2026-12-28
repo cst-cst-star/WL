@@ -1,5 +1,5 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, QuestionRow, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -57,6 +57,32 @@ export class StudyService {
     if (origin && "selection" in origin) return store.addThread(sectionId, "side", { selectionId: this.#keep(bookId, origin.selection) });
     if (origin) this.#checkQuote(sectionId, origin);
     return store.addThread(sectionId, "side", origin);
+  }
+
+  thread(threadId: string): Thread { return this.#deps.store.thread(threadId); }
+
+  /** What was asked in a section: the questions of the main conversation, and each side question with its first one. */
+  questions(sectionId: string): QuestionRow[] {
+    const { store, library } = this.#deps;
+    library.getSection(sectionId);
+    const rows: QuestionRow[] = [];
+    const last = new Map<string, QuestionRow>();   // by thread: the row its next message belongs to
+    for (const part of store.questionParts(sectionId)) {
+      const row = last.get(part.threadId);
+      if (part.role === "assistant") {
+        if (!row) continue;
+        row.answers.push(part.id);
+        row.status = part.status === "done" ? "done" : this.#running.get(part.threadId)?.messageId === part.id ? "answering" : "unfinished";
+      } else if (row && part.kind === "side") {
+        row.followUps += 1;
+      } else {
+        const { threadId, kind, order, text, about, from } = part;
+        const asked: QuestionRow = { threadId, kind, messageId: part.id, order, text, about, from, answers: [], followUps: 0, status: "unfinished" };
+        rows.push(asked);
+        last.set(threadId, asked);
+      }
+    }
+    return rows;
   }
 
   messages(threadId: string): Message[] {
@@ -152,7 +178,7 @@ export class StudyService {
     let first: number | null = null;
     let failure: unknown = null;
     try {
-      const release = await this.#turns.take(running.abort.signal);
+      const release = await this.#turns.take(thread.kind, running.abort.signal);
       try {
         await this.#write(running, () => { first ??= Math.round(performance.now() - began); });
       } finally {

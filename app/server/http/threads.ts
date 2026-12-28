@@ -13,6 +13,8 @@ export function threadRoutes({ study }: { study: StudyService }): Hono {
     })
     .get("/sections/:id/threads", (c) => c.json({ main: study.mainThread(c.req.param("id")) }))
     .post("/sections/:id/sides", async (c) => c.json(study.openSide(c.req.param("id"), await readBody(c, NewSide)), 201))
+    .get("/sections/:id/questions", (c) => c.json(study.questions(c.req.param("id"))))
+    .get("/threads/:id", (c) => c.json(study.thread(c.req.param("id"))))
     .get("/threads/:id/events", (c) => {
       const id = c.req.param("id");
       study.messages(id);   // an unknown thread must fail as a normal answer, not inside the stream

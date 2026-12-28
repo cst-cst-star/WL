@@ -86,3 +86,27 @@ test("a database of version 7 keeps what its messages were about", () => {
   expect(store.messages("main")).toMatchObject([{ text: "答", steps: [{ kind: "write", name: "arp.html", failed: false }] }, { text: "问", quote: { messageId: "a", quote: "答" } }]);
   expect([store.viewedPage("q"), store.openNote("q")]).toEqual([7, null]);
 });
+
+test("a database of version 9 gets the order of asking from the order of writing, and keeps the rest", () => {
+  const file = path.join(tempDir(), "wl.db");
+  const old = new DatabaseSync(file);
+  for (const sql of MIGRATIONS.slice(0, 9)) old.exec(sql);
+  old.exec(`PRAGMA user_version = 9;
+    INSERT INTO books (id, title, path, sha256, page_count, kind, added_at) VALUES ('b', '网络', '/b.pdf', 'x', 9, 'text', '2026');
+    INSERT INTO sections VALUES ('s', 'b', '第一节', 1, 0, 1, 3, 'outline'), ('s2', 'b', '第二节', 1, 1, 4, 9, 'outline');
+    INSERT INTO threads (id, section_id, kind, ord) VALUES ('main', 's', 'main', 0), ('m2', 's2', 'main', 0);
+    INSERT INTO messages (id, thread_id, ord, role, text, status) VALUES ('z', 'main', 0, 'user', '一', 'done'), ('y', 'main', 1, 'assistant', '答一', 'done');
+    INSERT INTO threads (id, section_id, kind, ord, message_id, quote) VALUES ('side', 's', 'side', 1, 'y', '答');
+    INSERT INTO messages (id, thread_id, ord, role, text, status) VALUES ('x', 'side', 0, 'user', '侧', 'done'), ('w', 'side', 1, 'assistant', '答侧', 'streaming'),
+      ('o', 'm2', 0, 'user', '别节', 'done'), ('b', 'main', 2, 'user', '二', 'done'), ('a', 'main', 3, 'assistant', '答二', 'done');`);
+  old.close();
+  const store = open(file);
+  expect(store.questionParts("s").map(({ id, about, from, status }) => [id, about, from, status])).toEqual([
+    ["z", null, null, "done"], ["y", null, null, "done"], ["x", { quote: "答" }, "y", "done"], ["w", { quote: "答" }, "y", "streaming"], ["b", null, null, "done"], ["a", null, null, "done"]]);
+  store.addQuestion("m2", "新", null, null, null, null);
+  store.addQuestion("main", "三", null, null, null, null);
+  const orders = open(file).questionParts("s").map(({ order }) => order);
+  expect(orders).toEqual(orders.toSorted((a, b) => a - b));
+  expect(new Set(orders).size).toBe(8);
+  expect(store.messages("main").map(({ text }) => text)).toEqual(["一", "答一", "二", "答二", "三", ""]);
+});

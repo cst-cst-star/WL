@@ -120,3 +120,13 @@ test.each([
   const { send } = await setup();
   expect((await send(method, url, body)).status).toBe(status);
 });
+
+test("the questions of a section and one conversation can be asked for", async () => {
+  const { service, section, send, open } = await setup();
+  const { main } = await open(section.id);
+  const { userMessageId } = service.send(main.id, { text: "<b>一</b>", selection: null, quote: null, page: null });
+  expect(await (await send("GET", `/sections/${section.id}/questions`)).json()).toMatchObject([{ messageId: userMessageId, text: "<b>一</b>", status: "answering" }]);
+  expect(await (await send("GET", `/threads/${main.id}`)).json()).toEqual(main);
+  expect((await send("GET", "/sections/none/questions")).status).toBe(404);
+  expect((await send("GET", "/threads/none")).status).toBe(404);
+});

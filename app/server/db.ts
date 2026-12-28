@@ -63,6 +63,9 @@ export const MIGRATIONS = [
      book_id TEXT NOT NULL REFERENCES books(id), page TEXT NOT NULL, path TEXT NOT NULL,
      version TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (book_id, page)
    ) STRICT;`,
+  `ALTER TABLE messages ADD COLUMN asked INTEGER;
+   UPDATE messages SET asked = rowid;
+   CREATE UNIQUE INDEX asked_order ON messages(asked);`,
 ];
 
 export function openDb(file: string): DatabaseSync {

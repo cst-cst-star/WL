@@ -179,6 +179,17 @@ export const Message = z.object({
 });
 export type Message = z.infer<typeof Message>;
 
+/**
+ * A question as the tree of a section shows it: one for each question of the main conversation, one for a whole side question.
+ * `order` is the order of asking. `about` is what was picked for it, `from` the answer a side question started at.
+ */
+export const QuestionRow = z.object({
+  threadId: z.string(), kind: ThreadKind, messageId: z.string(), order: z.number().int(), text: z.string(),
+  about: z.union([z.object({ page: Page, text: z.string() }), z.object({ quote: z.string() })]).nullable(), from: z.string().nullable(),
+  answers: z.array(z.string()), followUps: z.number().int().min(0), status: z.enum(["answering", "done", "unfinished"]),
+});
+export type QuestionRow = z.infer<typeof QuestionRow>;
+
 /** Sent while a conversation is open: first everything, then a message that is new or has changed, or words added to one. */
 export const StudyEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("snapshot"), messages: z.array(Message) }),
