@@ -1,0 +1,168 @@
+/** The folder of the learner's notes app. Nothing else in WL touches it, and no tool of the AI leads here. */
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { WlError } from "../errors.ts";
+import { contentOf, follow, hashOf, isSafePart, MAX_BYTES } from "./files.ts";
+
+const MAX_PATH = 400;
+const MAX_FOUND = 50;
+/** A folder larger than this is searched only in part, so that WL does not stand still. */
+const MAX_LOOKED = 20_000;
+/** What Windows answers while a virus scanner or a sync client holds a file. */
+const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
+const PATIENCE_MS = 1000;
+const PAUSE_MS = 60;
+
+/** `path` is relative to the folder and uses "/". `text` keeps the mark some files begin with. */
+export type FolderFile = { path: string; version: string; text: string };
+
+export class NoteFolder {
+  readonly #folder: string;
+  readonly #rename: (from: string, to: string) => void;
+
+  constructor(folder: string, rename: (from: string, to: string) => void = fs.renameSync) {
+    this.#folder = folder;
+    this.#rename = rename;
+  }
+
+  /** The real place of a folder the learner has typed. Apart from WL's own data, or the AI's workspace could lie in it. */
+  static check(typed: string, dataDir: string): string {
+    const folder = typed.trim();
+    if (!path.isAbsolute(folder)) throw bad("请填完整路径，例如 D:\\Obsidian\\学习。");
+    if (!isFolder(folder)) throw bad("找不到这个文件夹。");
+    const real = fs.realpathSync(folder);
+    const data = fs.existsSync(dataDir) ? fs.realpathSync(dataDir) : path.resolve(dataDir);
+    if (holds(real, data) || holds(data, real)) throw bad("不能用 WL 存放数据的文件夹，也不能用包含它的文件夹。");
+    return real;
+  }
+
+  /** The Markdown files whose path has all of the words, and every folder. `more`: not all could be listed. */
+  find(words: string): { files: string[]; folders: string[]; more: boolean } {
+    this.#mustExist();
+    const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
+    const files: string[] = [];
+    const folders: string[] = [];
+    const waiting = [""];
+    let looked = 0;
+    let missed = false;
+    for (let at = waiting.shift(); at !== undefined; at = waiting.shift()) {
+      const entries = entriesOf(path.join(this.#folder, at));
+      if (!entries) { missed = true; continue; }
+      for (const entry of entries) {
+        if (++looked > MAX_LOOKED) return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: true };
+        if (entry.name.startsWith(".") || !isSafePart(entry.name)) continue;
+        const name = at ? `${at}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) { folders.push(name); waiting.push(name); }
+        else if (entry.isFile() && isMarkdown(name) && wanted.every((word) => name.toLowerCase().includes(word))) files.push(name);
+      }
+    }
+    return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: missed || files.length > MAX_FOUND };
+  }
+
+  /** Null when there is no such file. */
+  read(name: string): FolderFile | null {
+    const at = this.#locate(name);
+    const content = reading(() => (fs.statSync(at.file, { throwIfNoEntry: false })?.size ?? 0) > MAX_BYTES ? "large" : contentOf(at.file));
+    if (content === "large") throw new WlError("data", "file_too_large", `笔记文件夹里的 ${at.path} 超过 2 MB，WL 不处理这么大的笔记。`);
+    if (!content) return null;
+    try {
+      return { path: at.path, version: hashOf(content), text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content) };
+    } catch (cause) {
+      throw new WlError("data", "file_not_text", `笔记文件夹里的 ${at.path} 不是 UTF-8 文字，WL 读不了。`, { cause });
+    }
+  }
+
+  /** The version of a file, null when there is none. One that is too large gets a stand-in, which changes when it does. */
+  versionOf(name: string): string | null {
+    const { file } = this.#locate(name);
+    return reading(() => {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile()) return null;
+      const content = stat.size > MAX_BYTES ? Buffer.from(`too large: ${stat.size}, ${stat.mtimeMs}`) : contentOf(file);
+      return content && hashOf(content);
+    });
+  }
+
+  /** Puts `text` in the place of the version `expected`, null for a file that is not there yet. Returns the new version. */
+  async replace(name: string, text: string, expected: string | null): Promise<string> {
+    const at = this.#locate(name);
+    const bytes = Buffer.from(text);
+    if (bytes.length > MAX_BYTES) throw new WlError("data", "file_too_large", "这一页超过 2 MB，写不过去。");
+    if (this.versionOf(name) !== expected) throw changed(at.path);
+    const partial = path.join(path.dirname(at.file), `.${randomUUID()}.partial`);
+    try {
+      fs.mkdirSync(path.dirname(at.file), { recursive: true });
+      fs.writeFileSync(partial, bytes);
+      const end = performance.now() + PATIENCE_MS;
+      for (;;) {
+        if (this.versionOf(name) !== expected) throw changed(at.path);   // directly before, also after every wait
+        try {
+          this.#rename(partial, at.file);
+          return hashOf(bytes);
+        } catch (error) {
+          if (!HELD.has(codeOf(error))) throw error;
+          if (performance.now() > end) throw new WlError("resource", "folder_file_busy", `${at.path} 正被别的程序占用，写不进去。等一下再试。`, { retryable: true, cause: error });
+        }
+        await sleep(PAUSE_MS);
+      }
+    } catch (error) {
+      throw error instanceof WlError ? error : failed(error);
+    } finally {
+      fs.rmSync(partial, { force: true });
+    }
+  }
+
+  #mustExist(): void {
+    if (!isFolder(this.#folder)) throw new WlError("resource", "note_folder_missing", "打不开笔记文件夹。它可能被移走了，或者所在的磁盘没有连上。", { retryable: true });
+  }
+
+  #locate(name: string): { path: string; file: string } {
+    const parts = name.split(/[/\\]/);
+    const usable = name.length <= MAX_PATH && isMarkdown(name) && parts.every((part) => isSafePart(part) && !part.startsWith("."));
+    if (!usable) throw outside(name);
+    this.#mustExist();
+    const file = reading(() => follow(this.#folder, parts));
+    if (file === null) throw outside(name);
+    return { path: parts.join("/"), file };
+  }
+}
+
+const isMarkdown = (name: string) => /[^/\\]\.md$/i.test(name);
+
+function isFolder(folder: string): boolean {
+  try {
+    return fs.statSync(folder).isDirectory();
+  } catch {
+    return false;   // whatever the reason, it cannot be used
+  }
+}
+
+/** Whether `inner` is `outer` or lies in it. */
+function holds(outer: string, inner: string): boolean {
+  const way = path.relative(outer, inner);
+  return way !== ".." && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way);
+}
+
+function entriesOf(folder: string): fs.Dirent[] | null {
+  try {
+    return fs.readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return null;   // one folder that may not be read does not end the search
+  }
+}
+
+function reading<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    throw failed(error);
+  }
+}
+
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
+const bad = (why: string) => new WlError("data", "bad_note_folder", why);
+const outside = (name: string) => new WlError("data", "outside_note_folder", `不能用这个位置：${JSON.stringify(name.slice(0, 80))}。只能是笔记文件夹里的 .md 文件，例如 网络/ARP.md。`);
+const changed = (name: string) => new WlError("logic", "folder_file_changed", `笔记文件夹里的 ${name} 和 WL 记得的不一样。`);
+const failed = (cause: unknown) => new WlError("resource", "note_folder_failed", "读写笔记文件夹时出错，请检查权限和磁盘空间。", { retryable: true, cause });
