@@ -49,8 +49,7 @@ export class OpenPage {
     if (text === this.#text) return;
     this.#text = text;
     if (this.#halted) return;
-    clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.flush(), PAUSE_MS);
+    this.#wait();
     if (!this.#saving) this.#show("waiting");
   }
 
@@ -85,7 +84,11 @@ export class OpenPage {
     await this.flush();
   }
 
-  dispose(): void { clearTimeout(this.#timer); }
+  /** Saves after a pause. Half a word of an input method is no text yet, and a conflict now would break it off. */
+  #wait(): void {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => { if (this.#events.busy()) this.#wait(); else void this.flush(); }, PAUSE_MS);
+  }
 
   get #halted(): boolean { return this.#state.status === "conflict" || this.#state.status === "gone"; }
 

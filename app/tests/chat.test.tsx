@@ -208,6 +208,19 @@ test("words marked across a page leave its buttons out", () => {
   expect(quoteOf(selected)?.quote.replace(/\s+/g, " ").replace("前文后文", "前文 后文")).toBe("前文 后文");
 });
 
+test("a paragraph marked with three clicks counts, although the mark then ends where the next thing begins", () => {
+  const { container } = render(<div><div data-answer="m"><p>前文</p><p>最后一段</p></div><p id="next">约 100 token</p></div>);
+  const range = document.createRange();
+  range.setStart(container.querySelectorAll("p")[1]!.firstChild!, 0);
+  range.setEnd(container.querySelector("#next")!, 0);
+  const selected = getSelection();
+  selected?.removeAllRanges();
+  selected?.addRange(range);
+  expect(quoteOf(selected)).toEqual({ messageId: "m", quote: "最后一段" });
+  range.setEnd(container.querySelector("#next")!.firstChild!, 2);
+  expect(quoteOf(selected)).toBeNull();
+});
+
 test("without anything picked, a question can go either way too, but has to be typed", async () => {
   const { api } = setup({ openSide: vi.fn(() => Promise.resolve({ ...SIDE, origin: null })) });
   const input = await box();

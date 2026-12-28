@@ -167,3 +167,32 @@ test("a page with a BOM and Windows line ends is saved byte for byte but for the
   await second();
   expect(sent[0]?.text).toBe("\uFEFF一\r\n新\r\n二\r\n");
 });
+
+test("a word that is still being composed is not saved by the clock, but leaving saves all there is", async () => {
+  const { page, sent, compose } = setup();
+  compose(true);
+  page.edited("一ni hao");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(sent).toEqual([]);
+  page.edited("一你好");
+  compose(false);
+  await second();
+  expect(sent).toEqual([{ text: "一你好", base: "v1" }]);
+  compose(true);
+  page.edited("一你好ma");
+  await page.flush();
+  expect(sent.at(-1)?.text).toBe("一你好ma");
+});
+
+test("a change from elsewhere waits for the word being composed, also when something is unsaved", async () => {
+  const { page, write, sent, compose, state } = setup();
+  compose(true);
+  page.edited("一ni");
+  await page.seen(write("AI 写的").version);
+  await second();
+  expect([sent, state()?.status]).toEqual([[], "waiting"]);
+  page.edited("一你");
+  compose(false);
+  await second();
+  expect(state()?.status).toBe("conflict");
+});

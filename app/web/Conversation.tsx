@@ -125,10 +125,14 @@ function Answer({ message, onPage, children }: { message: Message; onPage: (page
 export function quoteOf(selected: Selection | null): { messageId: string; quote: string } | null {
   if (!selected?.rangeCount || selected.isCollapsed) return null;
   const answerOf = (node: Node | null) => (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-answer]") ?? null;
-  const answer = answerOf(selected.anchorNode);
-  if (!answer?.dataset.answer || answer !== answerOf(selected.focusNode)) return null;
+  const range = selected.getRangeAt(0).cloneRange();
+  const answer = answerOf(range.startContainer);
+  if (!answer?.dataset.answer) return null;
+  // Three clicks on the last paragraph mark it up to the very beginning of what comes after the answer.
+  if (range.endOffset === 0 && !answer.contains(range.endContainer)) range.setEnd(answer, answer.childNodes.length);
+  if (answer !== answerOf(range.endContainer)) return null;
   const words = document.createElement("div");
-  words.append(selected.getRangeAt(0).cloneContents());
+  words.append(range.cloneContents());
   for (const demo of words.querySelectorAll(".demo")) demo.remove();   // its words are WL's buttons
   for (const formula of words.querySelectorAll(".katex")) {
     const latex = formula.querySelector("annotation")?.textContent;
