@@ -39,7 +39,9 @@ function OpenChat({ api, section, page, note, attached, onAttach, onPage, onReco
   const { rows, problem: rowsProblem, refresh } = useQuestions(api, section.id, questions || side !== null);
   const box = useRef<HTMLTextAreaElement>(null);
   const wanted = useRef(0);   // counts what the learner chose to see: only the last choice is shown
-  const unasked = useRef<string | null>(null);   // the open side question while nothing of it could be sent
+  const seen = useRef<string | null>(null);   // the side question in the window
+  // Side questions of which nothing could be sent. The tree shows none without a question, so once put away their words would be out of reach.
+  const unasked = useRef(new Set<string>());
   const selection = attached && "selection" in attached ? attached.selection : null;
 
   const record: Record = async (text, from) => {
@@ -47,14 +49,22 @@ function OpenChat({ api, section, page, note, attached, onAttach, onPage, onReco
     if (done) onAttach(null);
     return done;
   };
+  const putAway = useCallback(() => {
+    const id = seen.current;
+    seen.current = null;
+    if (id === null || !unasked.current.has(id)) return;
+    const { text } = drafts.get(id);
+    drafts.change(id, { text: "", problem: null });
+    if (text) drafts.putBack(main.id, text);
+  }, [drafts, main.id]);
+  useEffect(() => () => {   // another section, or the book is closed
+    wanted.current += 1;
+    putAway();
+  }, [putAway]);
   /** Whatever is put away goes on by itself: only "停止" stops an answer. */
   const view = (next: Thread | null) => {
-    const { current: lost } = unasked;
-    if (lost !== null && lost !== next?.id) {   // the tree shows no conversation without a question, so its words would be out of reach
-      const { text } = drafts.get(lost);
-      if (text) drafts.putBack(main.id, text);
-      unasked.current = null;
-    }
+    if (seen.current !== next?.id) putAway();
+    seen.current = next?.id ?? null;
     setProblem(null);
     setSide(next);
   };
@@ -76,27 +86,38 @@ function OpenChat({ api, section, page, note, attached, onAttach, onPage, onReco
     onQuestions(false);
     setShown({ messageId });
   };
-  const askIn = async (thread: Thread, text: string, about: Attached | null) => {
-    await api.ask(thread.id, text, about, page, note);
-    if (unasked.current === thread.id) unasked.current = null;
-    void refresh();
-  };
   const askMain = async (text: string) => {
-    await askIn(main, text, attached);
+    await api.ask(main.id, text, attached, page, note);
+    void refresh();
     onAttach(null);
+  };
+  const askAgain = async (thread: Thread, text: string, about: Attached | null) => {
+    try {
+      await api.ask(thread.id, text, about, page, note);
+    } catch (error) {
+      if (!unasked.current.has(thread.id) || seen.current === thread.id) throw error;
+      drafts.putBack(main.id, text);
+      drafts.change(main.id, { problem: messageOf(error) });
+      return;
+    }
+    unasked.current.delete(thread.id);
+    void refresh();
   };
   const askAside = async (text: string, about: Attached | null) => {
     const mine = ++wanted.current;
     const thread = await api.openSide(section.id, about);
     if (about === attached) onAttach(null);
     try {
-      await askIn(thread, text, null);
-      if (mine === wanted.current) view(thread);
+      await api.ask(thread.id, text, null, page, note);
     } catch (error) {
+      if (mine !== wanted.current) throw error;   // the words go back to the box they were typed in
+      unasked.current.add(thread.id);
       drafts.change(thread.id, { text, problem: messageOf(error) });   // sending again must not open a second one
       view(thread);
-      unasked.current = thread.id;
+      return;
     }
+    void refresh();
+    if (mine === wanted.current) view(thread);
   };
 
   const all = rows ?? [];
@@ -119,7 +140,7 @@ function OpenChat({ api, section, page, note, attached, onAttach, onPage, onReco
           {messages?.length === 0 && <p className="hint">直接提问就行，AI 会自己翻书、上网查。想固定讲法或要看的页，写在右上角的“设定”里。选中教材或回答里的一段，可以针对它问。不想打断主对话，就点“侧问”。</p>}
         </Talk>
         {side && <SideChat key={side.id} api={api} thread={side} drafts={drafts} sides={sides} above={above} onPage={onPage} onRecord={onRecord}
-          onAsk={(text, about) => askIn(side, text, about)} onAskAside={askAside} onClose={() => { close(); box.current?.focus(); }} />}
+          onAsk={(text, about) => askAgain(side, text, about)} onAskAside={askAside} onClose={() => { close(); box.current?.focus(); }} />}
       </div>
       <Composer label="你的问题" placeholder="想问什么就问什么，按 Enter 问主对话" streaming={streaming} onStop={() => api.stop(main.id)}
         drafts={drafts} threadId={main.id} actions={actions} box={box}>

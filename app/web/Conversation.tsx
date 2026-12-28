@@ -53,15 +53,18 @@ export function Talk({ api, messages, sides, covered = false, show = null, onPag
     count.current = messages.length;
     follow();
   }, [messages, covered]);
-  // After the one above, so that the end of the list does not take the question away again.
+  // After the one above, so that the end of the list does not take the question away again. The question may arrive later than the wish to see it.
+  const reached = useRef<typeof show>(null);
   useLayoutEffect(() => {
+    if (show === reached.current) return;
     const box = list.current;
     const asked = show && box?.querySelector(`[data-question="${CSS.escape(show.messageId)}"]`);
     if (!box || !asked) return;
+    reached.current = show;
     following.current = false;
     box.scrollTop += asked.getBoundingClientRect().top - box.getBoundingClientRect().top;
     lastTop.current = box.scrollTop;
-  }, [show]);
+  }, [show, messages]);
   const onScroll = () => {
     const box = list.current;
     if (!box) return;

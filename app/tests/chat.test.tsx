@@ -393,6 +393,71 @@ test("a side question that never got sent gives its words back when it is closed
   expect((await box()).value).toBe("它是什么");
 });
 
+const failing = () => {
+  const refuse = new Map<string, () => void>();
+  const ask = vi.fn<Api["ask"]>((id) => new Promise((_resolve, reject) => { refuse.set(id, () => reject(new ApiFailure("offline", "连不上 WL。", true))); }));
+  const fail = (id: string) => act(async () => { refuse.get(id)?.(); await Promise.resolve(); });
+  return { ask, fail };
+};
+
+test("a side question that fails late does not push away the one chosen since, and its words go back to where they were typed", async () => {
+  const { ask, fail } = failing();
+  setup({ rows: DEEP, shown: true, talk: DEEP_TALK, ask });
+  await userEvent.click(await screen.findByText("问one-0"));
+  mark(await (await inDialog()).findByText("第一层的回答"));
+  await userEvent.type((await inDialog()).getByLabelText("追问"), "它呢");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "再开侧问" }));
+  await userEvent.click(screen.getByText("问two-0"));
+  await (await inDialog()).findByText("第二层的回答");
+  await fail("side");
+  expect((await inDialog()).getByText("第二层的回答")).toBeTruthy();
+  await userEvent.click(screen.getByText("问one-0"));
+  await (await inDialog()).findByText("第一层的回答");
+  expect((await inDialog()).getByLabelText<HTMLTextAreaElement>("追问").value).toBe("它呢");
+});
+
+test.each(["before", "after"])("the words of a side question that never got sent survive leaving the section %s it fails", async (when) => {
+  const { ask, fail } = failing();
+  const drafts = new Drafts();
+  const { unmount } = setup({ ask, drafts });
+  await userEvent.type(await box(), "它是什么");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  if (when === "after") { await fail("side"); await inDialog(); }
+  unmount();
+  if (when === "before") await fail("side");
+  setup({ drafts });
+  expect((await box()).value).toBe("它是什么");
+});
+
+test("the same when it was sent again and the window closed before that failed too", async () => {
+  const { ask, fail } = failing();
+  setup({ ask });
+  await userEvent.type(await box(), "它是什么");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  await fail("side");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "发送" }));
+  await userEvent.click((await inDialog()).getByRole("button", { name: "关闭侧问" }));
+  await fail("side");
+  expect((await box()).value).toBe("它是什么");
+  expect(screen.getByText("连不上 WL。")).toBeTruthy();
+});
+
+test("going back up does not stop the answer being written", async () => {
+  const { api } = setup({ rows: DEEP, shown: true, talk: { ...DEEP_TALK, two: [message("two", 0, "问二"), message("two", 1, "还在写", { status: "streaming" })] } });
+  await userEvent.click(await screen.findByText("问two-0"));
+  await (await inDialog()).findByText("还在写");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "返回上一层" }));
+  await (await inDialog()).findByText("第一层的回答");
+  expect(api.stop).not.toHaveBeenCalled();
+});
+
+test("a side question about the answer to a follow-up says so", async () => {
+  const rows = [DEEP[0]!, { ...DEEP[1]!, answers: ["one-1", "one-3"], followUps: 1 }, { ...DEEP[2]!, from: "one-3" }];
+  setup({ rows, shown: true, talk: DEEP_TALK });
+  await userEvent.click(await screen.findByText("问two-0"));
+  expect(await (await inDialog()).findByText("从「问one-0」追问 1 的回答里问的")).toBeTruthy();
+});
+
 test("a side question says where it came from and leads back up, level by level", async () => {
   setup({ rows: DEEP, shown: true, talk: DEEP_TALK });
   await userEvent.click(await screen.findByText("问two-0"));
@@ -430,6 +495,21 @@ test("a question of the main conversation is scrolled to, and the tree and the w
   expect(asked.className).toContain("shown");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(onQuestions).toHaveBeenCalledWith(false);
+});
+
+test("a question chosen before the conversation has arrived is scrolled to once it has", async () => {
+  const { tell } = setup({ rows: DEEP, shown: true });
+  await userEvent.click(await screen.findByText("问main-0"));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return new DOMRect(0, this.matches("[data-question]") ? 340 : 40, 10, 10); });
+  try {
+    tell("main", { type: "snapshot", messages: DEEP_TALK.main });
+    const list = screen.getByText("主线问题").closest(".talk");
+    expect(list?.scrollTop).toBe(300);
+    tell("main", { type: "delta", messageId: "main-1", text: "又" });
+    expect(list?.scrollTop).toBe(300);   // only once
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 test("an answer shows its side questions: one opens at once, several can be chosen from, also in the window", async () => {

@@ -7,7 +7,7 @@ const LOOK_MS = 2000;
 
 /**
  * What was asked in a section. Read once, and again and again while `watching`; `rows` stays the same array until something has changed.
- * `problem` is set only while there are no rows at all.
+ * `rows` is null until they have been read; `problem` says why the last look failed, also when there are rows from an earlier one.
  */
 export function useQuestions(api: Api, sectionId: string, watching: boolean): { rows: QuestionRow[] | null; problem: string | null; refresh: () => Promise<void> } {
   const [rows, setRows] = useState<QuestionRow[] | null>(null);
@@ -25,5 +25,5 @@ export function useQuestions(api: Api, sectionId: string, watching: boolean): { 
     }
   }, [api, sectionId]);
   useLooking(refresh, watching ? LOOK_MS : null);
-  return { rows, problem: rows ? null : problem, refresh };
+  return { rows, problem, refresh };
 }

@@ -3,7 +3,8 @@ import type { QuestionRow } from "../shared/contracts.ts";
 import { treeOf, type QuestionNode } from "../shared/question-tree.ts";
 
 const ABOUT_CHARS = 24;
-const INDENT_LEVELS = 8;
+/** In rem. Deep levels stand closer together, so that words still fit beside them. */
+const INDENT = { levels: 8, step: 1.2, deepStep: 0.3 };
 
 type Props = {
   title: string; rows: QuestionRow[] | null; problem: string | null; onRetry: () => void;
@@ -17,12 +18,8 @@ export function Questions({ title, rows, problem, onRetry, open, onMain, onSide 
   const [focused, setFocused] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
 
-  if (!rows) {
-    return <div className="questions">{problem
-      ? <p role="alert" className="problem">{problem} <button type="button" onClick={onRetry}>重新读取</button></p>
-      : <p className="hint">正在读取问题</p>}</div>;
-  }
-  if (!rows.length) return <div className="questions"><p className="hint">这一节还没有问过问题。</p></div>;
+  const trouble = problem && <p role="alert" className="problem">{problem} <button type="button" onClick={onRetry}>重新读取</button></p>;
+  if (!rows?.length) return <div className="questions">{trouble || <p className="hint">{rows ? "这一节还没有问过问题。" : "正在读取问题"}</p>}</div>;
 
   const lines = linesOf(treeOf(rows), folded);
   const at = Math.max(0, lines.findIndex(({ node }) => node.messageId === focused));   // the one Tab leads to
@@ -54,13 +51,14 @@ export function Questions({ title, rows, problem, onRetry, open, onMain, onSide 
 
   return (
     <div className="questions">
+      {trouble}
       <ul role="tree" aria-label={`${title}的问题`} ref={list}>
         {lines.map((line, index) => {
           const { node, level } = line;
           const shut = folded.has(node.messageId);
           return (
             <li key={node.messageId} role="treeitem" aria-level={level} aria-expanded={node.children.length ? !shut : undefined} tabIndex={index === at ? 0 : -1}
-              title={fullWords(node)} style={{ paddingInlineStart: `${Math.min(level - 1, INDENT_LEVELS) * 1.2}rem` }}
+              title={fullWords(node)} style={{ paddingInlineStart: `${indentOf(level)}rem` }}
               onFocus={() => setFocused(node.messageId)} onKeyDown={(event) => onKey(event, line, index)} onClick={() => choose(node)}>
               <span className="fold" aria-hidden="true" onClick={(event) => {
                 if (!node.children.length) return;
@@ -94,6 +92,8 @@ function aboutOf(about: NonNullable<QuestionRow["about"]>, most: number): string
   const words = all.length ? `「${all.slice(0, most).join("")}${all.length > most ? "…" : ""}」` : " 图";
   return "quote" in about ? words : `第 ${about.page} 页${words}`;
 }
+
+const indentOf = (level: number) => Math.min(level - 1, INDENT.levels) * INDENT.step + Math.max(0, level - 1 - INDENT.levels) * INDENT.deepStep;
 
 const linesOf = (nodes: QuestionNode[], folded: ReadonlySet<string>, level = 1): Line[] =>
   nodes.flatMap((node) => [{ node, level }, ...(folded.has(node.messageId) ? [] : linesOf(node.children, folded, level + 1))]);

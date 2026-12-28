@@ -83,11 +83,24 @@ test("the keyboard moves through the tree, folds it and opens a question", async
   expect(items().filter((each) => each.tabIndex === 0)).toHaveLength(1);
 });
 
+test("every level stands further in than the one above, however deep", () => {
+  const rows = Array.from({ length: 14 }, (_, i) => i ? side(`q${i}`, i * 2, `q${i - 1}-a`) : row("q0", 0));
+  setup(rows);
+  const indents = items().map((each) => parseFloat(each.style.paddingInlineStart));
+  expect(indents).toHaveLength(14);
+  indents.slice(1).forEach((indent, i) => expect(indent).toBeGreaterThan(indents[i] ?? Infinity));
+});
+
 test("a tree that could not be read says why and can be asked for again", async () => {
   const { onRetry } = setup(null, { problem: "连不上 WL。" });
   expect(screen.getByRole("alert").textContent).toContain("连不上 WL。");
   await userEvent.click(screen.getByRole("button", { name: "重新读取" }));
   expect(onRetry).toHaveBeenCalled();
+  cleanup();
+  setup(ROWS, { problem: "连不上 WL。" });   // read before, but not now: what is shown may be old
+  expect(items()).toHaveLength(6);
+  expect(screen.getByRole("alert").textContent).toContain("连不上 WL。");
+  expect(screen.getByRole("button", { name: "重新读取" })).toBeTruthy();
   cleanup();
   setup([]);
   expect(screen.getByText(/还没有问过/)).toBeTruthy();

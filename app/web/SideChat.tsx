@@ -24,6 +24,8 @@ export function SideChat({ api, thread, drafts, sides, above, onAsk, onAskAside,
     await onAsk(text, quote);
     setQuote(null);
   };
+  // Which answer it was: the question above stands for all of its follow-ups.
+  const followUp = above && origin && "quote" in origin ? above.answers.indexOf(origin.messageId) : 0;
   const fallback = quote ? EXPLAIN : undefined;
   return (
     <section className="side" role="dialog" aria-label="侧问" onKeyDown={(event) => {
@@ -38,7 +40,7 @@ export function SideChat({ api, thread, drafts, sides, above, onAsk, onAskAside,
         {"selection" in origin
           ? <><p className="hint">从教材第 {origin.selection.page} 页问的</p>
               <Picked page={origin.selection.page} text={origin.selection.text} image={origin.selection.hasImage ? api.selectionImageUrl(origin.selection.id) : null} /></>
-          : <>{above && <p className="hint from" title={above.text}>从「{above.text}」的回答里问的</p>}
+          : <>{above && <p className="hint from" title={above.text}>从「{above.text}」{followUp > 0 && `追问 ${followUp} `}的回答里问的</p>}
               <blockquote className="picked">{origin.quote}</blockquote></>}
       </div>}
       {trouble && <p role="alert" className="problem banner">{trouble}</p>}
