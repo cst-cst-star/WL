@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
 import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
 import { BookSettings } from "./BookSettings.tsx";
-import { Chat } from "./Chat.tsx";
+import { Chat, type Record } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
 import { Notes, type NotesHandle } from "./notes/Notes.tsx";
+import { pageNameFor, passageOf, today } from "./notes/passage.ts";
 import { useNotePages } from "./notes/use-note-pages.ts";
 import { openPdf, type PdfSource } from "./pdf.ts";
 import { Reader } from "./Reader.tsx";
@@ -82,6 +83,19 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     remember("notes-shown", shown ? "yes" : "no");
     setShowNotes(shown);
   };
+  const record: Record = async (text, from) => {
+    toggleNotes(true);
+    const section = open?.title ?? book.title;
+    const passage = passageOf(text, from === null ? { kind: "answer", section, date: today() } : { kind: "book", title: book.title, page: from });
+    try {
+      await notes.current?.record(passage, pageNameFor(section));
+      setProblem(null);
+      return true;
+    } catch (error) {
+      setProblem(messageOf(error));
+      return false;
+    }
+  };
   const leave = async () => {
     if (await notes.current?.flush() === false) toggleNotes(true);   // words are left that could not be saved
     else onLeave();
@@ -124,12 +138,13 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
             ? <Contents book={book} sections={sections} openId={openId} page={page} onOpen={openSection}
                 onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
             : !showContents && !open && <div className="study-body">
-                {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)} />}
+                {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)}
+                  onRecord={() => void record(selection.text, selection.page).then((done) => { if (done) setAttached(null); })} />}
                 <p className="hint">先在目录里选一节，就可以提问。</p>
               </div>}
           {open && (   // stays while the contents are shown, so that a half-typed question is not lost
             <div className="chat-place" hidden={showContents}>
-              <Chat key={open.id} api={api} section={open} page={page} note={openNote} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} />
+              <Chat key={open.id} api={api} section={open} page={page} note={openNote} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} onRecord={record} />
             </div>
           )}
         </section>} />}

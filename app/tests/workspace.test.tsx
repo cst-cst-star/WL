@@ -5,7 +5,7 @@ import type { Book, ParseProgress, Section, StudyEvent } from "../shared/contrac
 import { ApiFailure, type Api } from "../web/api.ts";
 import type { PdfSource } from "../web/pdf.ts";
 import { Workspace } from "../web/Workspace.tsx";
-import { editorIn, fakeNotes, type } from "./fixtures/notes.ts";
+import { editorIn, fakeNotes, textIn, type } from "./fixtures/notes.ts";
 
 const pdf: PdfSource = {
   pageCount: 3, size: () => Promise.resolve({ width: 600, height: 800 }), render: () => Promise.resolve(), textLayer: () => Promise.resolve(),
@@ -211,4 +211,20 @@ test("going back to the shelf waits until the notes are saved, and stays when th
   fireEvent.click(screen.getByRole("button", { name: "书架" }));
   await waitFor(() => expect(onLeave).toHaveBeenCalled());
   expect(kept.get("ARP")?.text).toBe("一加");
+});
+
+test("a passage from the book says which page it is from, and opens the notes", async () => {
+  const { api, kept } = fakeNotes();
+  const blocks = vi.fn<Api["blocks"]>(() => Promise.resolve([{ id: "x", bookId: "b", page: 1, order: 0, type: "text", text: "ARP 用于解析。", bbox: [0.1, 0.1, 0.5, 0.5], parser: "p" }]));
+  setup({}, { ...api, blocks });
+  const page = await screen.findByRole("group", { name: "第 1 页" });
+  const at = (x: number, y: number) => ({ clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true });
+  fireEvent.pointerDown(page, at(50, 50));
+  fireEvent.pointerMove(page, at(700, 700));
+  fireEvent.pointerUp(page, at(700, 700));
+  await screen.findByText("ARP 用于解析。");
+  fireEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  await waitFor(() => expect(textIn(editorIn())).toBe("> ARP 用于解析。\n> （《书》第 1 页）\n\n"));
+  expect([...kept.keys()]).toEqual(["书"]);
+  expect(screen.queryByText(/选中了第 1 页的内容/)).toBeNull();
 });

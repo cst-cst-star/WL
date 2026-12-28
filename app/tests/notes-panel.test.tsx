@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiFailure, type Api } from "../web/api.ts";
-import { Notes } from "../web/notes/Notes.tsx";
+import { Notes, type NotesHandle } from "../web/notes/Notes.tsx";
 import { useNotePages } from "../web/notes/use-note-pages.ts";
 import { editorIn, fakeNotes, textIn, type } from "./fixtures/notes.ts";
 
@@ -14,15 +14,19 @@ function setup(pages: Record<string, string> = {}, files = [] as { name: string;
   const server = fakeNotes(pages, files);
   const onOpen = vi.fn();
   let hide: (now: boolean) => void = () => undefined;
+  let handle = (): NotesHandle | null => null;
   function Panel() {
     const [hidden, setHidden] = useState(false);
+    const ref = useRef<NotesHandle>(null);
     hide = setHidden;
+    handle = () => ref.current;
     const api = server.api as unknown as Api;
     const { pages: listed, refresh } = useNotePages(api, "b");
-    return <Notes api={api} bookId="b" shown={!hidden} pages={listed} onChanged={refresh} onOpen={onOpen} onHide={() => setHidden(true)} />;
+    return <Notes ref={ref} api={api} bookId="b" shown={!hidden} pages={listed} onChanged={refresh} onOpen={onOpen} onHide={() => setHidden(true)} />;
   }
   render(<Panel />);
-  return { ...server, onOpen, hide: (now: boolean) => act(() => hide(now)) };
+  const record = (passage: string, page: string) => act(async () => { hide(false); await handle()?.record(passage, page); });
+  return { ...server, onOpen, record, hide: (now: boolean) => act(() => hide(now)) };
 }
 const click = (name: string | RegExp, place = screen as Pick<typeof screen, "getByRole">) => act(async () => { fireEvent.click(place.getByRole("button", { name })); await Promise.resolve(); });
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -194,4 +198,50 @@ test("hiding the panel saves, tells that no page is open, and keeps the cursor",
   hide(false);
   expect(onOpen).toHaveBeenLastCalledWith("ARP");
   expect(editorIn().state.selection.main.head).toBe(2);
+});
+
+test("a passage goes into the page in view, also while the panel is hidden or shows the preview", async () => {
+  const { record, hide } = setup({ ARP: "一" });
+  await open("ARP");
+  await click("预览");
+  await screen.findByRole("region", { name: "预览" });
+  hide(true);
+  await record("> 引用", "别的");
+  expect(textIn(editorIn())).toBe("一\n\n> 引用\n\n");
+  expect(tabs()).toEqual(["ARP"]);
+});
+
+test("without an open page, a passage goes into the page named after the section, which is made when there is none", async () => {
+  const { record, kept } = setup({ "arp": "一" });
+  await screen.findByRole("list", { name: "全部笔记" });
+  await record("> 甲", "ARP");
+  await waitFor(() => expect(textIn(editorIn())).toBe("一\n\n> 甲\n\n"));
+  expect(tabs()).toEqual(["arp"]);
+  await click("全部");
+  await record("> 乙", "4.2 寻址方式");
+  await waitFor(() => expect(textIn(editorIn())).toBe("> 乙\n\n"));
+  await pass(1100);
+  expect(kept.get("4.2 寻址方式")?.text).toBe("> 乙\n\n");
+});
+
+test("nothing goes into a page whose two texts wait for a choice", async () => {
+  const { record, write } = setup({ ARP: "一" });
+  await open("ARP");
+  type(editorIn(), "我写的");
+  write("ARP", "AI 写的");
+  await pass(1100);
+  await screen.findByRole("alert");
+  await expect(record("> 引用", "ARP")).rejects.toThrow("先选好留哪一份");
+});
+
+test("words marked in a page can go into another one, with the page they are from", async () => {
+  setup({ ARP: "一二三", TCP: "四" });
+  await open("ARP");
+  expect(screen.queryByRole("button", { name: "记到另一页" })).toBeNull();
+  act(() => { editorIn().dispatch({ selection: { anchor: 1, head: 2 } }); });
+  await click("记到另一页");
+  expect(within(screen.getByRole("list", { name: "记到哪一页" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["TCP"]);
+  await click("TCP");
+  await waitFor(() => expect(tabs()).toEqual(["ARP", "TCP"]));
+  await waitFor(() => expect(textIn(editorIn())).toBe("四\n\n> 二\n> （笔记：ARP）\n\n"));
 });

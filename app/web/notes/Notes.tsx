@@ -1,13 +1,16 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { z } from "zod";
 import type { NoteInfo } from "../../shared/contracts.ts";
-import { messageOf, type Api } from "../api.ts";
+import { samePage } from "../../shared/notes.ts";
+import { ApiFailure, messageOf, type Api } from "../api.ts";
 import { recall, remember } from "../remember.ts";
 import { NotePage, type PageHandle } from "./NotePage.tsx";
 
 export type NotesHandle = {
   /** Saves every open page. False when words are left that could not be saved. */
   flush(): Promise<boolean>;
+  /** Puts a passage into the page in view, or into the one with this name, which is made when there is none. Fails when it cannot go there. */
+  record(passage: string, fallbackPage: string): Promise<void>;
 };
 /** `onOpen` is told the page in view, or null when none is. */
 type Props = {
@@ -36,6 +39,8 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const [problem, setProblem] = useState<string | null>(null);
   const nextId = useRef(tabs.length);
   const handles = useRef(new Map<number, PageHandle>());
+  /** Passages for pages that are still being read. */
+  const waiting = useRef(new Map<number, string[]>());
   const inView = tabs.find(({ id }) => id === active) ?? null;
   const openName = shown ? inView?.name ?? null : null;
 
@@ -53,7 +58,38 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     window.addEventListener("beforeunload", onLeave);
     return () => window.removeEventListener("beforeunload", onLeave);
   }, []);
+  const open = (name: string): number => {
+    const known = tabs.find((tab) => tab.name === name);
+    const id = known?.id ?? nextId.current++;
+    if (!known) setTabs((now) => [...now, { id, name }]);
+    setActive(id);
+    setAsking(null);
+    setProblem(null);
+    return id;
+  };
+  const put = (id: number, passage: string) => {
+    const page = handles.current.get(id);
+    if (!page) waiting.current.set(id, [...waiting.current.get(id) ?? [], passage]);
+    else if (!page.insert(passage)) throw new ApiFailure("note_conflict", "这一页有两份内容在等你选，先选好留哪一份，再记。", false);
+  };
+  const recordIn = async (name: string, passage: string) => {
+    let page = pages?.find((known) => samePage(known.name, name))?.name;
+    if (!page) {
+      try {
+        page = (await api.saveNote(bookId, name, { text: "", base: null })).name;
+      } catch (error) {
+        if (!(error instanceof ApiFailure && error.code === "note_exists")) throw error;
+        page = (await api.notes(bookId)).find((known) => samePage(known.name, name))?.name ?? name;   // made since the last look
+      }
+      await onChanged();
+    }
+    put(open(page), passage);
+  };
   useImperativeHandle(ref, () => ({
+    record: async (passage, fallbackPage) => {
+      if (inView) put(inView.id, passage);
+      else await recordIn(fallbackPage, passage);
+    },
     flush: async () => {
       const open = [...handles.current];
       const saved = await Promise.all(open.map(([, page]) => page.flush()));
@@ -61,16 +97,8 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       if (left) setActive(left[0]);
       return !left;
     },
-  }), []);
+  }));
 
-  const open = (name: string) => {
-    const known = tabs.find((tab) => tab.name === name);
-    const id = known?.id ?? nextId.current++;
-    if (!known) setTabs((now) => [...now, { id, name }]);
-    setActive(id);
-    setAsking(null);
-    setProblem(null);
-  };
   const drop = (id: number) => {
     setTabs((now) => now.filter((tab) => tab.id !== id));
     setActive((now) => now === id ? tabs.findLast((tab) => tab.id !== id)?.id ?? null : now);
@@ -135,7 +163,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
                 <li key={name}>
                   {asking?.kind === "rename" && asking.page === name
                     ? <NameForm start={name} action="改名" onDone={(to) => rename(name, to)} onCancel={() => setAsking(null)} />
-                    : <button type="button" className="quiet" onClick={() => open(name)}>{name}</button>}
+                    : <button type="button" className="quiet" onClick={() => void open(name)}>{name}</button>}
                   {asking?.kind === "remove" && asking.page === name
                     ? <span className="row"><button type="button" className="danger" onClick={() => void removePage(name)}>确认删除</button><button type="button" onClick={() => setAsking(null)}>不删</button></span>
                     : asking?.kind === "rename" && asking.page === name ? null : <span className="row">
@@ -149,8 +177,14 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         </div>
       )}
       {tabs.map(({ id, name }) => (
-        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active} onGone={() => drop(id)}
-          ref={(page) => { if (page) handles.current.set(id, page); else handles.current.delete(id); }} />
+        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active} onGone={() => drop(id)} onRecord={recordIn}
+          ref={(page) => { 
+            if (!page) return void handles.current.delete(id);
+            handles.current.set(id, page);
+            const passages = waiting.current.get(id) ?? [];
+            waiting.current.delete(id);
+            passages.forEach((passage) => page.insert(passage));
+          }} />
       ))}
     </section>
   );

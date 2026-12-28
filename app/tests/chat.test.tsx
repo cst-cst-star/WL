@@ -32,9 +32,10 @@ function setup({ talk = {}, attached = null, ...replace }: { talk?: Record<strin
   };
   const onAttach = vi.fn();
   const onPage = vi.fn();
-  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} note="ARP" attached={now} onAttach={onAttach} onPage={onPage} />;
+  const onRecord = vi.fn(() => Promise.resolve(true));
+  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} note="ARP" attached={now} onAttach={onAttach} onPage={onPage} onRecord={onRecord} />;
   const { rerender } = render(view(attached));
-  return { api, onAttach, onPage, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
+  return { api, onAttach, onPage, onRecord, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
 }
 const box = () => screen.findByLabelText<HTMLTextAreaElement>("你的问题");
 
@@ -358,4 +359,38 @@ test("a picture that arrives late keeps the end in view, but only for someone wh
   height = 1900;
   fireEvent.load(picture);
   expect(list.scrollTop).toBe(300);
+});
+
+test("what is marked in the book or in an answer can go into the notes, and is unmarked once it is there", async () => {
+  const { attach, onAttach, onRecord } = setup({ attached: { selection: PICKED } });
+  await box();
+  onRecord.mockResolvedValueOnce(false);
+  await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith(PICKED.text, PICKED.page);
+  expect(onAttach).not.toHaveBeenCalled();   // it did not get there
+  await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  await waitFor(() => expect(onAttach).toHaveBeenCalledWith(null));
+  attach({ messageId: "main-1", quote: "两次访存" });
+  await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith("两次访存", null);
+});
+
+test("a picture without words cannot go into the notes, and the reason is there", async () => {
+  setup({ attached: { selection: { ...PICKED, text: "", image: "data:image/png;base64,AAAA" } } });
+  await box();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "记到笔记" }).disabled).toBe(true);
+  expect(screen.getByText(/这里没有识别出文字/)).toBeTruthy();
+});
+
+test("words marked in a side answer can go into the notes without touching what is marked below", async () => {
+  const { onRecord, onAttach } = setup({ attached: { selection: PICKED }, talk: { side: [message("side", 0, "它是什么"), message("side", 1, "侧面回答")] } });
+  const dialog = await openSide();
+  const answer = await within(dialog).findByText("侧面回答");
+  onAttach.mockClear();
+  getSelection()?.selectAllChildren(answer);
+  fireEvent.mouseUp(answer);
+  await userEvent.click(within(dialog).getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith("侧面回答", null);
+  await waitFor(() => expect(within(dialog).queryByRole("button", { name: "记到笔记" })).toBeNull());
+  expect(onAttach).not.toHaveBeenCalled();
 });
