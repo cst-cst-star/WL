@@ -54,7 +54,7 @@ export class NoteFolders {
 
   /** The folder must not hold WL's data nor lie in it, or the AI's workspace could be reached through it. */
   #apart(real: string): string {
-    const data = fs.existsSync(this.#dataDir) ? fs.realpathSync(this.#dataDir) : path.resolve(this.#dataDir);
+    const data = fs.existsSync(this.#dataDir) ? fs.realpathSync.native(this.#dataDir) : path.resolve(this.#dataDir);
     if (holds(real, data) || holds(data, real)) throw bad("不能用 WL 存放数据的文件夹，也不能用包含它的文件夹。");
     return real;
   }
@@ -105,8 +105,20 @@ export class NoteFolder {
     return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: more || files.length > MAX_FOUND };
   }
 
-  /** The path as the folder writes it. Fails for one that cannot be used. */
-  place(name: string): string { return this.#locate(name).path; }
+  /**
+   * The path as the drive writes it, as far as it is there: on Windows "a.md" and "A.md" are one file, elsewhere they are
+   * two. Fails for a path that cannot be used.
+   */
+  place(name: string): string {
+    const parts = this.#locate(name).path.split("/");
+    return reading(() => {
+      for (let there = parts.length; there > 0; there--) {
+        const file = path.join(this.#folder, ...parts.slice(0, there));
+        if (fs.existsSync(file)) return [...path.relative(this.#folder, fs.realpathSync.native(file)).split(path.sep), ...parts.slice(there)].join("/");
+      }
+      return parts.join("/");
+    });
+  }
 
   /** Null when there is no such file. */
   read(name: string): FolderFile | null {

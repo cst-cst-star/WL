@@ -51,13 +51,10 @@ export class NotesService {
     const space = this.#space(bookId);
     const from = fileOf(space, page);
     const file = freeFile(space, to, from);
-    let moved = false;
-    try {
-      this.#deps.links.rename(bookId, notePage(from), to, () => { space.rename(from, file); moved = true; });
-    } catch (error) {
-      if (moved) space.rename(file, from);   // the link could not be stored, so the page keeps the name it has there
-      throw error;
-    }
+    this.#deps.links.rename(bookId, notePage(from), to, () => {
+      space.rename(from, file);
+      return () => { space.rename(file, from); };
+    });
     const version = space.versionOf(file);
     if (!version) throw missing();
     return { name: to, version };
@@ -92,13 +89,20 @@ export class NotesService {
 
   /** What the page became in the notes folder stays; only WL forgets where it is. */
   #remove(bookId: string, space: Workspace, file: string): void {
-    this.#deps.links.remove(bookId, notePage(file), () => { space.remove(file); });
+    const text = space.current(file)?.text;
+    this.#deps.links.remove(bookId, notePage(file), () => {
+      space.remove(file);
+      return () => { if (text !== undefined) space.save(file, text); };
+    });
   }
 
   /** A new page has no link, even if one of its name was lost without WL's doing. */
   #create(bookId: string, space: Workspace, page: string, text: string): string {
     const file = freeFile(space, page);
-    this.#deps.links.remove(bookId, page, () => { space.save(file, text); });
+    this.#deps.links.remove(bookId, page, () => {
+      space.save(file, text);
+      return () => { space.remove(file); };
+    });
     return file;
   }
 

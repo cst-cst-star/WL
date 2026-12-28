@@ -24,8 +24,8 @@ test("a folder is taken only when it exists and lies apart from the data of WL",
   const data = path.join(home, "数据");
   for (const name of ["数据/workspaces", "库", "数据2", "外/数据"]) fs.mkdirSync(path.join(home, name), { recursive: true });
   fs.writeFileSync(path.join(home, "file"), "x");
-  expect(await new NoteFolders(data).check(path.join(home, "库"))).toBe(fs.realpathSync(path.join(home, "库")));
-  expect(await new NoteFolders(data).check(` ${path.join(home, "数据2")} `)).toBe(fs.realpathSync(path.join(home, "数据2")));
+  expect(await new NoteFolders(data).check(path.join(home, "库"))).toBe(fs.realpathSync.native(path.join(home, "库")));
+  expect(await new NoteFolders(data).check(` ${path.join(home, "数据2")} `)).toBe(fs.realpathSync.native(path.join(home, "数据2")));
   for (const wrong of ["库", "", path.join(home, "none"), path.join(home, "file"), data, path.join(data, "workspaces"), home, path.join(home, "外", "..")]) {
     await expect(new NoteFolders(data).check(wrong), wrong).rejects.toThrow(code("bad_note_folder"));
   }

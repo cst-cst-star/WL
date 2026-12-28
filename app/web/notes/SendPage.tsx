@@ -6,7 +6,7 @@ import { TwoTexts } from "./TwoTexts.tsx";
 import { LABELS } from "./use-folder.ts";
 
 type Text = { version: string; text: string };
-type Step = { kind: "folder" } | { kind: "place" } | { kind: "gone"; path: string } | { kind: "differ"; path: string; here: Text; there: Text; again: boolean };
+type Step = { kind: "folder" } | { kind: "place" } | { kind: "gone"; folder: string; path: string } | { kind: "differ"; folder: string; path: string; here: Text; there: Text; again: boolean };
 type Props = {
   api: Api; bookId: string; page: string; view: FolderView | null; problem: string | null;
   /** Saves the page and tells its version; null when words are left that could not be saved. */
@@ -35,48 +35,49 @@ export function SendPage({ api, bookId, page, view, problem: folderProblem, save
     if (busy) return;
     setBusy(true);
     setProblem(null);
-    try { await work(); } catch (error) { setProblem(messageOf(error)); } finally { setBusy(false); }
+    try { await work(); } catch (error) { setProblem(messageOf(error)); void onDone(); } finally { setBusy(false); }
   };
   const saved = async () => {
     const version = await save();
     if (version === null) throw new ApiFailure("not_saved", "这一页还有字还没存上，先处理好再写入。", false);
     return version;
   };
-  const compare = async (path: string, again: boolean) => {
+  const compare = async (folder: string, path: string, again: boolean) => {
     await saved();
     const [here, there] = await Promise.all([api.note(bookId, page), api.folderFile(path)]);
     void onDone();   // the label tells which side it was
-    setStep(there ? { kind: "differ", path, here, there, again } : { kind: "gone", path });
+    setStep(there ? { kind: "differ", folder, path, here, there, again } : { kind: "gone", folder, path });
   };
   const done = async () => {
     setStep(null);
     await onDone();
   };
   /** Does what the learner chose, unless something is no longer as they saw it: then they look again. */
-  const unlessChanged = async (path: string, again: boolean, work: () => Promise<unknown>) => {
+  const unlessChanged = async (folder: string, path: string, again: boolean, work: () => Promise<unknown>) => {
     try {
       await work();
     } catch (error) {
       const changed = error instanceof ApiFailure && (error.code === "folder_file_changed" || (again && error.code === "note_changed"));
       if (!changed) throw error;
-      return compare(path, again);
+      return compare(folder, path, again);
     }
     await done();
   };
-  const send = (path: string, seen?: null) => attempt(async () => {
+  const send = (folder: string, path: string, seen?: null) => attempt(async () => {
     const base = await saved();
-    await unlessChanged(path, false, () => api.sendNote(bookId, page, { path, base, ...(seen === undefined ? {} : { seen }) }));
+    await unlessChanged(folder, path, false, () => api.sendNote(bookId, page, { folder, path, base, ...(seen === undefined ? {} : { seen }) }));
   });
-  const choose = ({ path, here, there }: Extract<Step, { kind: "differ" }>, which: "here" | "there") => attempt(() =>
-    unlessChanged(path, true, () => which === "here" ? api.sendNote(bookId, page, { path, base: here.version, seen: there.version })
-      : api.adoptNote(bookId, page, { path, base: here.version, seen: there.version })));
+  const choose = ({ folder, path, here, there }: Extract<Step, { kind: "differ" }>, which: "here" | "there") => attempt(() =>
+    unlessChanged(folder, path, true, () => which === "here" ? api.sendNote(bookId, page, { folder, path, base: here.version, seen: there.version })
+      : api.adoptNote(bookId, page, { folder, path, base: here.version, seen: there.version })));
 
+  const folder = view?.folder ?? null;
   const start = () => {
     setProblem(null);
-    if (!view?.folder) setStep({ kind: "folder" });
+    if (folder === null) setStep({ kind: "folder" });
     else if (!link) setStep({ kind: "place" });
-    else if (link.state === "newer_there" || link.state === "both_changed") void attempt(() => compare(link.path, false));
-    else void send(link.path);
+    else if (link.state === "newer_there" || link.state === "both_changed") void attempt(() => compare(folder, link.path, false));
+    else void send(folder, link.path);
   };
   const elsewhere = () => { setProblem(null); setStep({ kind: "place" }); };
   return (
@@ -88,12 +89,12 @@ export function SendPage({ api, bookId, page, view, problem: folderProblem, save
       </div>
       {problem && <p role="alert" className="problem folder-form">{problem}</p>}
       {step?.kind === "folder" && <FolderSetting api={api} folder={null} onCancel={() => setStep(null)} onDone={async () => { await onDone(); setStep({ kind: "place" }); }} />}
-      {step?.kind === "place" && <Place api={api} start={link?.path ?? [view?.lastFolder, `${page.split("/").at(-1)}.md`].filter(Boolean).join("/")} busy={busy} onChoose={(path) => void send(path)} onCancel={() => setStep(null)} />}
+      {step?.kind === "place" && folder !== null && <Place api={api} start={link?.path ?? [view?.lastFolder, `${page.split("/").at(-1)}.md`].filter(Boolean).join("/")} busy={busy} onChoose={(path) => void send(folder, path)} onCancel={() => setStep(null)} />}
       {step?.kind === "gone" && (
         <div className="folder-form">
           <p>笔记文件夹里找不到 {step.path}，可能被移走、改名或删除了。</p>
           <div className="row">
-            <button type="button" disabled={busy} onClick={() => void send(step.path, null)}>在原处重新建</button>
+            <button type="button" disabled={busy} onClick={() => void send(step.folder, step.path, null)}>在原处重新建</button>
             <button type="button" onClick={elsewhere}>写到别处</button>
             <button type="button" onClick={() => setStep(null)}>取消</button>
           </div>

@@ -75,7 +75,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
   fs.writeFileSync(path.join(vault, "日记.md"), "只给自己看");
   await wl.send("PUT", "/note-folder", { folder: vault });
   const { version } = await wl.send<Note>("PUT", `/books/${book.id}/notes/ARP`, { text: "我记的", base: null });
-  await wl.send("POST", `/books/${book.id}/notes/ARP/send`, { path: "发出去的/ARP.md", base: version });
+  await wl.send("POST", `/books/${book.id}/notes/ARP/send`, { folder: fs.realpathSync.native(vault), path: "发出去的/ARP.md", base: version });
 
   await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1, note: "ARP" });
   const first = await wl.answered(main.id);

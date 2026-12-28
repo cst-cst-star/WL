@@ -172,7 +172,7 @@ test("a search says when there is more, and when there is nothing", async () => 
 
 test("every page says how it compares with the folder", async () => {
   const all = await setup({ 只这里: "x", 一样: "x", 这边: "x", 那边: "x", 两边: "x", 没了: "x" });
-  for (const page of ["一样", "这边", "那边", "两边", "没了"]) await all.folder.send("b", page, { path: `${page}.md`, base: all.notes.read("b", page).version });
+  for (const page of ["一样", "这边", "那边", "两边", "没了"]) await all.send("b", page, { path: `${page}.md`, base: all.notes.read("b", page).version });
   for (const page of ["这边", "两边"]) all.page(page, "改");
   for (const page of ["那边", "两边"]) all.put(`${page}.md`, "那边改");
   fs.rmSync(path.join(all.vault, "没了.md"));
@@ -181,6 +181,41 @@ test("every page says how it compares with the folder", async () => {
   await open("那边");
   await click("对照两边");
   await screen.findByRole("region", { name: "两边不一样" });
+});
+
+test("texts that differ only in how the file is written say so", async () => {
+  const { put } = await linked();
+  put("网络/ARP.md", "\uFEFF一");
+  await click("写入笔记文件夹");
+  await screen.findByText(/文字相同，只是文件的写法不同。那边：换行 LF，开头有 BOM。WL：换行 LF，开头没有 BOM。/);
+});
+
+test("a new page of a removed one's name has no place yet", async () => {
+  await linked();
+  await click("全部");
+  await click("删除 ARP");
+  await click("确认删除");
+  await waitFor(() => expect(screen.queryByText("网络/ARP.md · 一致")).toBeNull());
+  await click("新建一页");
+  fireEvent.change(await screen.findByLabelText("页名"), { target: { value: "ARP" } });
+  await click("新建");
+  await waitFor(() => editorIn());
+  await screen.findByText("只在 WL");
+});
+
+test("a comparison is not acted on once another folder is chosen", async () => {
+  const { put, disk, folder, home } = await linked();
+  put("网络/ARP.md", "那边");
+  await click("写入笔记文件夹");
+  await screen.findByRole("region", { name: "两边不一样" });
+  const other = path.join(home, "另一个库");
+  fs.mkdirSync(path.join(other, "网络"), { recursive: true });
+  fs.writeFileSync(path.join(other, "网络/ARP.md"), "那边");
+  await folder.setFolder(other);
+  await click("用 WL 的覆盖");
+  await screen.findByText(/笔记文件夹刚换过/);
+  expect(fs.readFileSync(path.join(other, "网络/ARP.md"), "utf8")).toBe("那边");
+  expect(disk("网络/ARP.md")).toBe("那边");
 });
 
 test("a hidden panel does not look into the folder", async () => {

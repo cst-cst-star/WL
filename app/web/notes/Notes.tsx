@@ -108,7 +108,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         if (!(error instanceof ApiFailure && error.code === "note_exists")) throw error;
         page = (await api.notes(bookId)).find((known) => samePage(known.name, name))?.name ?? name;   // made since the last look
       }
-      await onChanged();
+      await changed();
     }
     await put(open(page), passage);
   };
@@ -149,7 +149,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const create = (name: string) => attempt(async () => {
     await api.saveNote(bookId, name, { text: "", base: null });
     open(name);
-    await onChanged();
+    await changed();
   });
   const rename = (page: string, to: string) => attempt(async () => {
     const tab = tabs.find(({ name }) => name === page);
@@ -167,12 +167,12 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     if (tab && await handles.current.get(tab.id)?.flush() === false) return setProblem("这一页还有没存上的字，先处理好再删除。");
     await api.removeNote(bookId, page);
     if (tab) drop(tab.id);
+    await changed();
     setAsking(null);
-    await onChanged();
   });
 
   const take = async (path: string) => {
-    const { page } = await api.takeNote(bookId, path);
+    const { page } = await api.takeNote(bookId, { folder: folder?.folder ?? "", path });
     open(page);
     await changed();
   };

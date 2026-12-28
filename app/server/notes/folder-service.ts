@@ -52,16 +52,16 @@ export class NoteFolderService {
   /** Null when there is no such file. */
   async there(path: string): Promise<FolderFile | null> { return (await this.#folder()).read(path); }
 
-  async send(bookId: string, name: string, { path, base, seen }: SendNote): Promise<void> {
-    const folder = await this.#folder();
+  async send(bookId: string, name: string, { folder: chosen, path, base, seen }: SendNote): Promise<void> {
+    const folder = await this.#folder(chosen);
     const space = this.#space(bookId);
     const { page, text, version } = this.#current(space, name, base);
     const { links } = this.#deps;
     const place = folder.place(path);
-    const link = this.#free(bookId, space, page, place);
+    const link = this.#free(folder, bookId, space, page, place);
     const there = folder.versionOf(place);
     if (there === version) return links.set(bookId, { page, path: place, version });
-    const expected = seen !== undefined ? seen : link && samePage(link.path, place) ? link.version : null;
+    const expected = seen !== undefined ? seen : link && placeOf(folder, link.path) === place ? link.version : null;
     if (there !== expected) throw changedThere(place);
     if (there !== null) this.#keep(folder, space, place, there);
     await links.hold(bookId, page, place, async () => {
@@ -71,28 +71,37 @@ export class NoteFolderService {
   }
 
   /** Replaces the page by what the file says. */
-  async adopt(bookId: string, name: string, { path, base, seen }: AdoptNote): Promise<void> {
-    const there = await this.there(path);
+  async adopt(bookId: string, name: string, { folder: chosen, path, base, seen }: AdoptNote): Promise<void> {
+    const folder = await this.#folder(chosen);
+    const place = folder.place(path);
+    const there = folder.read(place);
     if (there?.version !== seen) throw changedThere(path);
     const space = this.#space(bookId);
-    const { page, file } = this.#current(space, name, base);
-    this.#free(bookId, space, page, there.path);
+    const { page, file, text } = this.#current(space, name, base);
+    this.#free(folder, bookId, space, page, place);
     if (!space.freeze(file)) throw missing();
-    space.save(file, there.text);
-    this.#deps.links.set(bookId, { page, path: there.path, version: there.version });
+    this.#deps.links.set(bookId, { page, path: place, version: there.version }, () => {
+      space.save(file, there.text);
+      return () => { space.save(file, text); };
+    });
   }
 
   /** Copies a file into a page of its own, or finds the page it became before. */
-  async take(bookId: string, { path }: TakeNote): Promise<TakenNote> {
-    const file = await this.there(path);
+  async take(bookId: string, { folder: chosen, path }: TakeNote): Promise<TakenNote> {
+    const folder = await this.#folder(chosen);
     const space = this.#space(bookId);
-    const known = this.#linksOf(bookId, space).find((link) => samePage(link.path, file?.path ?? path));
+    const place = folder.place(path);
+    // Before reading: the page is there also when the file has become one that WL cannot read.
+    const known = this.#linksOf(bookId, space).find((link) => placeOf(folder, link.path) === place);
     if (known) return { page: known.page, already: true };
+    const file = folder.read(place);
     if (!file) throw new WlError("data", "folder_file_missing", "笔记文件夹里没有这个文件了，请重新搜索。");
-    this.#deps.links.mustBeFree(bookId, null, file.path);
-    const page = freeName(space, file.path);
-    space.save(noteFile(page), file.text);
-    this.#deps.links.set(bookId, { page, path: file.path, version: file.version });
+    this.#deps.links.mustBeFree(bookId, null, place);
+    const page = freeName(space, place);
+    this.#deps.links.set(bookId, { page, path: place, version: file.version }, () => {
+      space.save(noteFile(page), file.text);
+      return () => { space.remove(noteFile(page)); };
+    });
     return { page, already: false };
   }
 
@@ -103,10 +112,10 @@ export class NoteFolderService {
   }
 
   /** The link of the page, once it is sure that no other page of the book has the file. */
-  #free(bookId: string, space: Workspace, page: string, place: string): Link | undefined {
+  #free(folder: NoteFolder, bookId: string, space: Workspace, page: string, place: string): Link | undefined {
     this.#deps.links.mustBeFree(bookId, page, place);
     const links = this.#linksOf(bookId, space);
-    const other = links.find((link) => link.page !== page && samePage(link.path, place));
+    const other = links.find((link) => link.page !== page && placeOf(folder, link.path) === place);
     if (other) throw new WlError("logic", "folder_file_taken", `“${other.page}”这一页已经在用 ${place} 了，请换个位置。`);
     return links.find((link) => link.page === page);
   }
@@ -130,10 +139,13 @@ export class NoteFolderService {
   }
 
   /** Checked every time: what lies at the place of the folder can change. */
-  async #folder(): Promise<NoteFolder> {
+  async #folder(expected?: string): Promise<NoteFolder> {
     const folder = this.#deps.links.folder();
     if (folder === null) throw new WlError("logic", "note_folder_unset", "还没有设笔记文件夹。");
-    return this.#folders.open(folder);
+    if (expected !== undefined && expected !== folder) throw new WlError("logic", "note_folder_changed", "笔记文件夹刚换过，什么都没有写。请看清是哪个文件夹再操作。");
+    const opened = await this.#folders.open(folder);
+    if (this.#deps.links.folder() !== folder) return this.#folder(expected);   // chosen anew while the drive was asked
+    return opened;
   }
 
   #space(bookId: string): Workspace { return this.#deps.workspaces.of(this.#deps.library.getBook(bookId).id); }
@@ -144,6 +156,16 @@ function stateOf({ version }: Link, here: string | null, there: string | null): 
   if (here === there) return "same";
   if (here === version) return "newer_there";
   return there === version ? "newer_here" : "both_changed";
+}
+
+/** Where a link leads now, as the drive writes it. */
+function placeOf(folder: NoteFolder, path: string): string {
+  try {
+    return folder.place(path);
+  } catch (error) {
+    if (error instanceof WlError && error.code === "outside_note_folder") return path;
+    throw error;
+  }
 }
 
 /** A place that has become a link, or no longer can be used, holds no file for WL. */

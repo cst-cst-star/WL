@@ -111,12 +111,12 @@ export const FolderFile = z.object({ path: z.string(), version: z.string(), text
 export type FolderFile = z.infer<typeof FolderFile>;
 export const FolderFound = z.object({ files: z.array(z.string()), folders: z.array(z.string()), more: z.boolean() });
 export type FolderFound = z.infer<typeof FolderFound>;
-/** `base` is the version of the page. `seen` is the version of the file the learner has looked at, null when it was not there. */
-export const SendNote = z.object({ path: z.string(), base: z.string(), seen: z.string().nullable().optional() });
+/** `folder` is the notes folder the learner had in view: nothing happens in another one. `base` is the version of the page. `seen` is the version of the file the learner has looked at, null when it was not there. */
+export const SendNote = z.object({ folder: z.string(), path: z.string(), base: z.string(), seen: z.string().nullable().optional() });
 export type SendNote = z.infer<typeof SendNote>;
-export const AdoptNote = z.object({ path: z.string(), base: z.string(), seen: z.string() });
+export const AdoptNote = z.object({ folder: z.string(), path: z.string(), base: z.string(), seen: z.string() });
 export type AdoptNote = z.infer<typeof AdoptNote>;
-export const TakeNote = z.object({ path: z.string() });
+export const TakeNote = z.object({ folder: z.string(), path: z.string() });
 export type TakeNote = z.infer<typeof TakeNote>;
 export const TakenNote = z.object({ page: z.string(), already: z.boolean() });
 export type TakenNote = z.infer<typeof TakenNote>;

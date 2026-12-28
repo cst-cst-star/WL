@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { onTestFinished } from "vitest";
+import type { AdoptNote, SendNote, TakeNote } from "../../shared/contracts.ts";
 import { Workspaces } from "../../server/adapters/workspace.ts";
 import { openDb } from "../../server/db.ts";
 import { WlError } from "../../server/errors.ts";
@@ -37,5 +38,10 @@ export async function withFolder({ chosen = true } = {}) {
   const kept = () => fs.existsSync(versions) ? fs.readdirSync(versions).map((name) => fs.readFileSync(path.join(versions, name), "utf8")) : [];
   /** Writes a page as the learner does. Returns its version. */
   const page = (name: string, text: string, book = "b") => notes.save(book, name, { text, base: notes.list(book).find((known) => known.name === name)?.version ?? null }).version;
-  return { home, data, vault, db, workspaces, library, links, notes, folder, put, disk, kept, page };
+  /** What the page asks for, about the folder that is chosen now. */
+  const now = () => links.folder() ?? "";
+  const send = (book: string, name: string, sent: Omit<SendNote, "folder">) => folder.send(book, name, { folder: now(), ...sent });
+  const adopt = (book: string, name: string, adopted: Omit<AdoptNote, "folder">) => folder.adopt(book, name, { folder: now(), ...adopted });
+  const take = (book: string, taken: Omit<TakeNote, "folder">) => folder.take(book, { folder: now(), ...taken });
+  return { send, adopt, take, home, data, vault, db, workspaces, library, links, notes, folder, put, disk, kept, page };
 }

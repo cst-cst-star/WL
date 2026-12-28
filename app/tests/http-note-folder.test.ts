@@ -19,20 +19,20 @@ test("the folder is chosen, written to, searched and read over HTTP", async () =
   const view = async () => await (await send("GET", "books/b/note-links")).json() as FolderView;
   expect(await view()).toEqual({ folder: null, problem: null, links: [], lastFolder: "" });
   expect((await send("PUT", "note-folder", { folder: vault })).status).toBe(204);
-  expect((await view()).folder).toBe(fs.realpathSync(vault));
+  expect((await view()).folder).toBe(fs.realpathSync.native(vault));
   const base = page("网络/ARP", "一");
-  expect((await send("POST", `books/b/notes/${q("网络/ARP")}/send`, { path: "ARP.md", base })).status).toBe(204);
+  expect((await send("POST", `books/b/notes/${q("网络/ARP")}/send`, { folder: fs.realpathSync.native(vault), path: "ARP.md", base })).status).toBe(204);
   expect((await view()).links).toEqual([{ page: "网络/ARP", path: "ARP.md", state: "same" }]);
   put("ARP.md", "那边");
-  expect((await send("POST", `books/b/notes/${q("网络/ARP")}/send`, { path: "ARP.md", base })).status).toBe(409);
+  expect((await send("POST", `books/b/notes/${q("网络/ARP")}/send`, { folder: fs.realpathSync.native(vault), path: "ARP.md", base })).status).toBe(409);
   const there = await (await send("GET", `note-folder/file?path=${q("ARP.md")}`)).json() as { version: string };
   expect(there).toMatchObject({ path: "ARP.md", text: "那边" });
   expect(await (await send("GET", "note-folder/file?path=none.md")).json()).toBeNull();
-  expect((await send("POST", `books/b/notes/${q("网络/ARP")}/adopt`, { path: "ARP.md", base, seen: there.version })).status).toBe(204);
+  expect((await send("POST", `books/b/notes/${q("网络/ARP")}/adopt`, { folder: fs.realpathSync.native(vault), path: "ARP.md", base, seen: there.version })).status).toBe(204);
   expect(notes.read("b", "网络/ARP").text).toBe("那边");
   put("新/TCP.md", "二");
   expect(await (await send("GET", `note-folder/files?words=${q("tcp 新")}`)).json()).toEqual({ files: ["新/TCP.md"], folders: ["新"], more: false });
-  expect(await (await send("POST", "books/b/notes-taken", { path: "新/TCP.md" })).json()).toEqual({ page: "TCP", already: false });
+  expect(await (await send("POST", "books/b/notes-taken", { folder: fs.realpathSync.native(vault), path: "新/TCP.md" })).json()).toEqual({ page: "TCP", already: false });
   expect((await send("PUT", "note-folder", { folder: null })).status).toBe(204);
 });
 
@@ -52,6 +52,6 @@ test("a place outside the folder is refused", async () => {
   fs.writeFileSync(path.join(home, "out.md"), "x");
   const base = page("ARP", "一");
   expect((await send("GET", `note-folder/file?path=${q("../out.md")}`)).status).toBe(400);
-  expect((await send("POST", "books/b/notes/ARP/send", { path: "../out.md", base, seen: null })).status).toBe(400);
+  expect((await send("POST", "books/b/notes/ARP/send", { folder: fs.realpathSync.native(vault), path: "../out.md", base, seen: null })).status).toBe(400);
   expect(fs.readFileSync(path.join(home, "out.md"), "utf8")).toBe("x");
 });

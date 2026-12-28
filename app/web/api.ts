@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, Section, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, Section, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote, type TakeNote } from "../shared/contracts.ts";
 
 /** What the next question is about: something picked in the book, or words of an answer. */
 export type Attached = NonNullable<NewSide>;
@@ -117,7 +117,7 @@ export const api = {
   folderFile: (path: string) => call(FolderFile.nullable(), "GET", `/note-folder/file?path=${encodeURIComponent(path)}`),
   sendNote: (bookId: string, name: string, sent: SendNote) => call(Nothing, "POST", `${noteUrl(bookId, name)}/send`, sent),
   adoptNote: (bookId: string, name: string, adopted: AdoptNote) => call(Nothing, "POST", `${noteUrl(bookId, name)}/adopt`, adopted),
-  takeNote: (bookId: string, path: string) => call(TakenNote, "POST", `/books/${bookId}/notes-taken`, { path }),
+  takeNote: (bookId: string, taken: TakeNote) => call(TakenNote, "POST", `/books/${bookId}/notes-taken`, taken),
   redoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/redo`, change),
   undoNote: (bookId: string, name: string, change: NoteChange) => call(Nothing, "POST", `${noteUrl(bookId, name)}/undo`, change),
   openSection: (sectionId: string) => call(Nothing, "POST", `/sections/${sectionId}/open`),

@@ -1,12 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { samePage } from "../../shared/notes.ts";
 import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 
 /** `version` is what the page and its file had in common when they were last alike. */
 const Link = z.object({ page: z.string(), path: z.string(), version: z.string() });
 export type Link = z.infer<typeof Link>;
+
+/** Changes a file, and tells how to take that back in case the database cannot be written after all. */
+export type Work = () => () => void;
 
 const FOLDER = "note_folder";
 
@@ -32,10 +34,11 @@ export class NoteLinks {
     return z.array(Link).parse(this.#db.prepare("SELECT page, path, version FROM note_links WHERE book_id = ? ORDER BY linked_at DESC, page").all(bookId).map((row) => ({ ...row })));
   }
 
-  set(bookId: string, { page, path, version }: Link): void {
-    saving(() => this.#db.prepare(`INSERT INTO note_links (book_id, page, path, version, linked_at) VALUES (?, ?, ?, ?, ?)
+  /** `work` changes the page to match. */
+  set(bookId: string, { page, path, version }: Link, work?: Work): void {
+    this.#together(() => this.#db.prepare(`INSERT INTO note_links (book_id, page, path, version, linked_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (book_id, page) DO UPDATE SET path = excluded.path, version = excluded.version, linked_at = excluded.linked_at`)
-      .run(bookId, page, path, version, new Date().toISOString()), ADVICE);
+      .run(bookId, page, path, version, new Date().toISOString()), work);
   }
 
   /** Keeps the page and the place as they are while `work` writes the file, which may take a while. */
@@ -52,31 +55,40 @@ export class NoteLinks {
 
   mustBeFree(bookId: string, page: string | null, path: string | null): void {
     for (const held of this.#held) {
-      if (held.bookId === bookId && (held.page === page || (path !== null && samePage(held.path, path)))) {
+      if (held.bookId === bookId && (held.page === page || held.path === path)) {
         throw new WlError("logic", "folder_writing", "正在写入笔记文件夹，等一下再试。", { retryable: true });
       }
     }
   }
 
-  /** `move` renames the page itself. The link changes only when it succeeds. */
-  rename(bookId: string, from: string, to: string, move: () => void): void {
+  /** `work` renames the page itself. */
+  rename(bookId: string, from: string, to: string, work: Work): void {
     this.mustBeFree(bookId, from, null);
-    transaction(this.#db, () => {
-      if (from !== to) saving(() => {
-        this.#delete(bookId, to);   // left by a page that is long gone
-        this.#db.prepare("UPDATE note_links SET page = ? WHERE book_id = ? AND page = ?").run(to, bookId, from);
-      }, ADVICE);
-      move();
-    });
+    this.#together(() => {
+      if (from === to) return;
+      this.#delete(bookId, to);   // left by a page that is long gone
+      this.#db.prepare("UPDATE note_links SET page = ? WHERE book_id = ? AND page = ?").run(to, bookId, from);
+    }, work);
   }
 
-  /** `work` removes the page itself. The link goes only when it succeeds. */
-  remove(bookId: string, page: string, work: () => void): void {
+  /** `work` removes the page itself, or makes a new one of this name. */
+  remove(bookId: string, page: string, work: Work): void {
     this.mustBeFree(bookId, page, null);
-    transaction(this.#db, () => {
-      saving(() => { this.#delete(bookId, page); }, ADVICE);
-      work();
-    });
+    this.#together(() => { this.#delete(bookId, page); }, work);
+  }
+
+  /** The link and the page change together, or neither does. */
+  #together(change: () => unknown, work?: Work): void {
+    let undo: (() => void) | undefined;
+    try {
+      transaction(this.#db, () => {
+        saving(change, ADVICE);
+        undo = work?.();
+      });
+    } catch (error) {
+      undo?.();
+      throw error;
+    }
   }
 
   #delete(bookId: string, page: string): void { this.#db.prepare("DELETE FROM note_links WHERE book_id = ? AND page = ?").run(bookId, page); }
