@@ -170,7 +170,7 @@ export class StudyService {
     this.#deps.log("answer", {
       kind: thread.kind, outcome: ending.status, code: ending.error?.code ?? null, ms: Math.round(performance.now() - began), first_ms: first,
       input: running.now.usage?.input ?? null, cached: running.now.usage?.cached ?? null, output: running.now.usage?.output ?? null,
-      rounds: running.rounds, tools: running.now.steps.filter((step) => step.kind !== "web").length,
+      rounds: running.rounds, tools: running.now.steps.slice(changesIn(running.before).length).filter((step) => step.kind !== "web").length,
     });
   }
 

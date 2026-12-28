@@ -463,7 +463,7 @@ test("what the AI did to a note is stored with its answer", async () => {
 });
 
 test("a change of a note stays with the answer when it is tried again, whichever attempt is shown", async () => {
-  const { service, section, asked } = await study();
+  const { service, section, asked, logged } = await study();
   const { id } = service.mainThread(section.id);
   const { assistantMessageId } = service.send(id, { text: "记", selection: null, quote: null, page: 1 });
   const cut = () => new WlError("network", "stream_interrupted", "断开了。", { retryable: true });
@@ -485,5 +485,6 @@ test("a change of a note stays with the answer when it is tried again, whichever
   asked[2]?.say("完整的回答。"); asked[2]?.done();
   await settle();
   expect(service.messages(id)[1]).toMatchObject({ text: "完整的回答。", status: "done" });
+  expect(logged.map((line) => (JSON.parse(line) as { tools: number }).tools)).toEqual([1, 1, 0]);   // each attempt counts its own
   expect(pages()).toEqual(["notes/一.md", "notes/二.md"]);
 });

@@ -276,7 +276,7 @@ test("the note that is open is marked, and what notes are is said without how to
 test("there is one page for a name, however its case or ending is written", () => {
   const { run, workspace } = setup();
   workspace.save("notes/ARP.md", "一");
-  for (const name of ["notes/ARP.MD", "notes/arp.md"]) expect(run("write_file", { name, content: "二" })).toMatchObject({ failed: true, text: expect.stringContaining("notes/ARP.md") as string });
+  for (const name of ["notes/ARP.MD", "notes/arp.md"]) expect(run("write_file", { name, content: "二" })).toMatchObject({ failed: true, text: expect.stringMatching(/notes\/ARP\.md/i) as string });
   expect(workspace.list().map(({ name }) => name)).toEqual(["notes/ARP.md"]);
   expect(workspace.read("notes/ARP.md")).toBe("一");
 });

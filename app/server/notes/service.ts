@@ -69,7 +69,7 @@ export class NotesService {
   undo(bookId: string, page: string, { before, after }: NoteChange): void {
     const space = this.#space(bookId);
     const file = fileOf(space, page);
-    if (space.versionOf(file) !== after) throw changed();
+    if (space.current(file)?.version !== after) throw changed();
     if (before === null) return space.remove(file);
     const old = this.#deps.workspaces.version(before);
     if (!old) throw new WlError("data", "not_found", "找不到改之前的内容。");

@@ -118,6 +118,7 @@ test("a page that has grown too large is shown, but neither replaced nor removed
   expect(listed?.name).toBe("ARP");
   expect(listed?.version).not.toBe(version);
   for (const attempt of [() => notes.read("b", "ARP"), () => notes.remove("b", "ARP"), () => notes.save("b", "ARP", { text: "二", base: version }),
-    () => notes.save("b", "ARP", { text: "二", base: listed?.version ?? "" })]) expect(attempt).toThrow(code("file_too_large"));
+    () => notes.save("b", "ARP", { text: "二", base: listed?.version ?? "" }),
+    () => notes.undo("b", "ARP", { before: null, after: listed?.version ?? "" })]) expect(attempt).toThrow(code("file_too_large"));
   expect(fs.statSync(file).size).toBe(3 * 1024 * 1024);
 });
