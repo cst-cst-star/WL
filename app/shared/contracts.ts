@@ -97,6 +97,29 @@ export type Note = z.infer<typeof Note>;
 /** `base` is the version the text was made from; null for a page that is new. */
 export const SaveNote = z.object({ text: z.string(), base: Version.nullable() });
 export type SaveNote = z.infer<typeof SaveNote>;
+
+/** How a page and its file in the learner's notes folder compare with the text they last had in common. */
+export const LinkState = z.enum(["same", "newer_here", "newer_there", "both_changed", "gone"]);
+export type LinkState = z.infer<typeof LinkState>;
+export const NoteLink = z.object({ page: z.string(), path: z.string(), state: LinkState });
+export type NoteLink = z.infer<typeof NoteLink>;
+/** `problem` says why the folder cannot be read; there are no links then. A page without a link is only in WL. `lastFolder`: where this book's pages went last. */
+export const FolderView = z.object({ folder: z.string().nullable(), problem: z.string().nullable(), links: z.array(NoteLink), lastFolder: z.string() });
+export type FolderView = z.infer<typeof FolderView>;
+/** A file in the notes folder. `path` is relative to it and uses "/". `text` keeps the mark some files begin with. */
+export const FolderFile = z.object({ path: z.string(), version: z.string(), text: z.string() });
+export type FolderFile = z.infer<typeof FolderFile>;
+export const FolderFound = z.object({ files: z.array(z.string()), folders: z.array(z.string()), more: z.boolean() });
+export type FolderFound = z.infer<typeof FolderFound>;
+/** `base` is the version of the page. `seen` is the version of the file the learner has looked at, null when it was not there. */
+export const SendNote = z.object({ path: z.string(), base: z.string(), seen: z.string().nullable().optional() });
+export type SendNote = z.infer<typeof SendNote>;
+export const AdoptNote = z.object({ path: z.string(), base: z.string(), seen: z.string() });
+export type AdoptNote = z.infer<typeof AdoptNote>;
+export const TakeNote = z.object({ path: z.string() });
+export type TakeNote = z.infer<typeof TakeNote>;
+export const TakenNote = z.object({ page: z.string(), already: z.boolean() });
+export type TakenNote = z.infer<typeof TakenNote>;
 /** What one change of the AI did to a page. `before` is null when it made the page. */
 export const NoteChange = z.object({ before: Version.nullable(), after: Version });
 export type NoteChange = z.infer<typeof NoteChange>;

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { Workspaces } from "../server/adapters/workspace.ts";
 import { WlError } from "../server/errors.ts";
 import { NotesService } from "../server/notes/service.ts";
+import { NO_LINKS } from "./fixtures/links.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
 const code = (name: string): unknown => expect.objectContaining({ code: name });
@@ -17,7 +18,7 @@ function setup() {
     return { id, title: "计算机网络", path: "", sha256: "", pageCount: 9, kind: "text" as const };
   } };
   const kept = () => fs.existsSync(versions) ? fs.readdirSync(versions).map((name) => fs.readFileSync(path.join(versions, name), "utf8")) : [];
-  return { workspaces, space: workspaces.of("b"), notes: new NotesService({ library, workspaces }), kept };
+  return { workspaces, space: workspaces.of("b"), notes: new NotesService({ library, workspaces, links: NO_LINKS }), kept };
 }
 
 test("a page is saved only over the version it was read as", () => {

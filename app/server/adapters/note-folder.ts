@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { FolderFile, FolderFound } from "../../shared/contracts.ts";
 import { WlError } from "../errors.ts";
 import { contentOf, follow, hashOf, isSafePart, MAX_BYTES } from "./files.ts";
 
@@ -14,9 +15,6 @@ const MAX_LOOKED = 20_000;
 const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
 const PATIENCE_MS = 1000;
 const PAUSE_MS = 60;
-
-/** `path` is relative to the folder and uses "/". `text` keeps the mark some files begin with. */
-export type FolderFile = { path: string; version: string; text: string };
 
 export class NoteFolder {
   readonly #folder: string;
@@ -39,7 +37,7 @@ export class NoteFolder {
   }
 
   /** The Markdown files whose path has all of the words, and every folder. `more`: not all could be listed. */
-  find(words: string): { files: string[]; folders: string[]; more: boolean } {
+  find(words: string): FolderFound {
     this.#mustExist();
     const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
     const files: string[] = [];
@@ -60,6 +58,9 @@ export class NoteFolder {
     }
     return { files: files.toSorted().slice(0, MAX_FOUND), folders: folders.toSorted(), more: missed || files.length > MAX_FOUND };
   }
+
+  /** The path as the folder writes it. Fails for one that cannot be used. */
+  place(name: string): string { return this.#locate(name).path; }
 
   /** Null when there is no such file. */
   read(name: string): FolderFile | null {

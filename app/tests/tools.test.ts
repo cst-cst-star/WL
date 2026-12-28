@@ -290,3 +290,18 @@ test("a page that is gone since it was read is not made again by mistake", () =>
   expect(workspace.list().map(({ name }) => name)).toEqual(["notes/TCP.md"]);
   expect(run("write_file", { name: "notes/ARP.md", content: "二" })).toMatchObject({ failed: false });   // now it means to
 });
+
+test("no tool leads to the notes folder of the learner", () => {
+  const { run, dir, workspace, tools } = setup();
+  const vault = path.join(dir, "库");
+  fs.mkdirSync(vault);
+  fs.writeFileSync(path.join(vault, "a.md"), "我的");
+  for (const name of [path.join(vault, "a.md"), "../../库/a.md", "notes/../../../库/a.md", "..\\..\\库\\a.md"]) {
+    expect(run("read_file", { name }).failed, name).toBe(true);
+    expect(run("write_file", { name, content: "x" }).failed, name).toBe(true);
+    expect(run("edit_file", { name, old_text: "我的", new_text: "x" }).failed, name).toBe(true);
+  }
+  expect(fs.readFileSync(path.join(vault, "a.md"), "utf8")).toBe("我的");
+  expect(workspace.list()).toEqual([]);
+  expect(JSON.stringify(tools.map(({ name, description }) => [name, description]))).not.toMatch(/obsidian|notes folder|vault/i);
+});

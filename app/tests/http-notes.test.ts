@@ -5,6 +5,7 @@ import { WlError } from "../server/errors.ts";
 import { createApp, type Deps } from "../server/http/app.ts";
 import { NotesService } from "../server/notes/service.ts";
 import type { Note } from "../shared/contracts.ts";
+import { NO_LINKS } from "./fixtures/links.ts";
 import { tempDir } from "./fixtures/temp.ts";
 
 function setup() {
@@ -15,7 +16,7 @@ function setup() {
     if (id !== "b") throw new WlError("data", "book_missing", "找不到这本书。");
     return { id, title: "", path: "", sha256: "", pageCount: 1, kind: "text" as const };
   } };
-  const app = createApp({ notes: new NotesService({ library, workspaces }), files: workspaces, webDir: dir, log: () => undefined } as unknown as Deps);
+  const app = createApp({ notes: new NotesService({ library, workspaces, links: NO_LINKS }), files: workspaces, webDir: dir, log: () => undefined } as unknown as Deps);
   const send = (method: string, url: string, body?: unknown) => app.request(`/api/books/${url}`, {
     method, headers: { host: "127.0.0.1:4870", "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { send, of };

@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
-import type { Book, Message, Section, Thread } from "../shared/contracts.ts";
+import type { Book, Message, Note, Section, Thread } from "../shared/contracts.ts";
 import { piClient } from "../server/adapters/pi.ts";
 import { Workspaces } from "../server/adapters/workspace.ts";
 import { openDb } from "../server/db.ts";
 import { createApp } from "../server/http/app.ts";
 import { LibraryStore } from "../server/library/store.ts";
+import { NoteFolderService } from "../server/notes/folder-service.ts";
 import { NotesService } from "../server/notes/service.ts";
+import { NoteLinks } from "../server/notes/store.ts";
 import { ParseQueue } from "../server/parsing/queue.ts";
 import { StudyService } from "../server/study/service.ts";
 import { StudyStore } from "../server/study/store.ts";
@@ -29,7 +31,9 @@ function start(dir: string) {
   const workspaces = new Workspaces(path.join(dir, "workspaces"), path.join(dir, "file-versions"));
   const models = piClient({ accountFile: path.join(dir, "account.json"), provider: "openai", model: null, log });
   const study = new StudyService({ store: new StudyStore(db, path.join(dir, "selections")), library, models, log, workspaces, blocks: (id, first, last) => queue.blocks(id, first, last) });
-  const app = createApp({ library, queue, models, study, notes: new NotesService({ library, workspaces }), files: workspaces, log, webDir: dir });
+  const links = new NoteLinks(db);
+  const folder = new NoteFolderService({ library, workspaces, links, dataDir: dir });
+  const app = createApp({ library, queue, models, study, folder, notes: new NotesService({ library, workspaces, links }), files: workspaces, log, webDir: dir });
   const send = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
     const response = await app.request(`/api${url}`, { method, headers: { host: "127.0.0.1:4870", ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
     expect(response.ok, `${method} ${url}: ${response.status}`).toBe(true);
@@ -66,6 +70,13 @@ test("a conversation from the setting to a restart sends the model nothing that 
   await vi.waitFor(() => expect(wl.queue.blocks(book.id, 1, 2)).toHaveLength(2));
   const { main } = await wl.send<{ main: Thread }>("GET", `/sections/${section?.id}/threads`);
 
+  const vault = path.join(tempDir(), "我的笔记库");
+  fs.mkdirSync(vault);
+  fs.writeFileSync(path.join(vault, "日记.md"), "只给自己看");
+  await wl.send("PUT", "/note-folder", { folder: vault });
+  const { version } = await wl.send<Note>("PUT", `/books/${book.id}/notes/ARP`, { text: "我记的", base: null });
+  await wl.send("POST", `/books/${book.id}/notes/ARP/send`, { path: "发出去的/ARP.md", base: version });
+
   await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1, note: "ARP" });
   const first = await wl.answered(main.id);
   expect(first).toMatchObject({
@@ -90,5 +101,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
   await wl.answered(main.id);
   expect(words(4)).toEqual([["user", "ARP 是什么？"], ["assistant", "主线回答\n\n![过程](arp.html)"], ["user", "继续"]]);
   expect(calls.at(-1)?.body).not.toContain("web_search");
+  for (const { body } of calls) expect(body ?? "").not.toMatch(/我的笔记库|日记|只给自己看|发出去的/);   // the AI never hears of the notes folder
+  expect(fs.readdirSync(vault, { recursive: true }).map(String).toSorted()).toEqual(["发出去的", path.join("发出去的", "ARP.md"), "日记.md"].toSorted());
   expect(wl.study.messages(main.id)).toHaveLength(4);
 }, 60_000);
