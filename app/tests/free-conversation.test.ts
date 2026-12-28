@@ -66,7 +66,7 @@ test("a conversation from the setting to a restart sends the model nothing that 
   await vi.waitFor(() => expect(wl.queue.blocks(book.id, 1, 2)).toHaveLength(2));
   const { main } = await wl.send<{ main: Thread }>("GET", `/sections/${section?.id}/threads`);
 
-  await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1 });
+  await wl.send("POST", `/threads/${main.id}/messages`, { text: "ARP 是什么？", selection: null, quote: null, page: 1, note: "ARP" });
   const first = await wl.answered(main.id);
   expect(first).toMatchObject({
     text: "主线回答\n\n![过程](arp.html)", sources: [{ url: "https://example.org/arp" }], files: [{ name: "arp.html" }], usage: { input: 180, cached: 120, output: 21 },

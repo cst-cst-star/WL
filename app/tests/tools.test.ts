@@ -16,11 +16,12 @@ const BLOCKS = [block(1, 0, "ARP 协议把 IP 地址解析成 MAC 地址"), bloc
 
 function setup(over: Partial<Environment> = {}, limits = {}) {
   const dir = tempDir();
-  const workspace = new Workspaces(path.join(dir, "w"), path.join(dir, "v")).of("b");
+  const workspaces = new Workspaces(path.join(dir, "w"), path.join(dir, "v"));
+  const workspace = workspaces.of("b");
   const steps: Step[] = [];
   const files: FileRef[] = [];
   const environment: Environment = {
-    book, sections: [section("第一章", 1, 4), section("1.1 ARP", 1, 2, 2)], viewing: { section: "1.1 ARP", page: 2 }, workspace,
+    book, sections: [section("第一章", 1, 4), section("1.1 ARP", 1, 2, 2)], viewing: { section: "1.1 ARP", page: 2, note: null }, workspace,
     blocks: (first, last) => BLOCKS.filter(({ page }) => page >= first && page <= last), ...over,
   };
   const tools = toolbox(environment, { step: (step) => steps.push(step), file: (file) => files.push(file) }, limits);
@@ -29,7 +30,7 @@ function setup(over: Partial<Environment> = {}, limits = {}) {
     if (!tool) throw new Error(`no tool ${name}`);
     return tool.run(input);
   };
-  return { run, tools, steps, files, workspace, dir };
+  return { run, tools, steps, files, workspace, workspaces, dir };
 }
 
 test("the contents say what there is and where the learner is", () => {
@@ -88,7 +89,7 @@ test("earlier conversations can be listed, searched and read under temporary num
 });
 
 test("a side question has no way to earlier conversations", () => {
-  expect(setup().tools.map((tool) => tool.name)).toEqual(["list_contents", "read_pages", "search_book", "list_files", "read_file", "write_file"]);
+  expect(setup().tools.map((tool) => tool.name)).toEqual(["list_contents", "read_pages", "search_book", "list_files", "read_file", "write_file", "edit_file"]);
   expect(setup({ history: PAST }).tools.map((tool) => tool.name)).toContain("search_history");
 });
 
@@ -167,4 +168,105 @@ test("a text of emoji only can also be read to its end", () => {
   workspace.write("a.txt", whole);
   const parts = [1, 2].map((part) => run("read_file", { name: "a.txt", part }).text.replace(/\n\[part \d of 2\]$/, ""));
   expect(parts.join("") === whole).toBe(true);
+});
+
+test("one place of a file is changed, and the rest stays", () => {
+  const { run, workspace, files, steps } = setup();
+  workspace.write("a.md", "甲乙丙乙");
+  const edit = (old_text: string, new_text: string) => run("edit_file", { name: "a.md", old_text, new_text });
+  for (const [old_text, reason] of [["乙", /2 times/], ["丁", /not in/], ["", /old_text/]] as const) {
+    const refused = edit(old_text, "x");
+    expect(refused.failed).toBe(true);
+    expect(refused.text).toMatch(reason);
+  }
+  expect(workspace.read("a.md")).toBe("甲乙丙乙");
+  expect(edit("甲乙", "$&$1").failed).toBe(false);
+  expect(workspace.read("a.md")).toBe("$&$1丙乙");
+  expect(files).toEqual([workspace.freeze("a.md")]);
+  expect(steps.at(-1)).toEqual({ kind: "write", name: "a.md", failed: false });
+  expect(run("edit_file", { name: "none.md", old_text: "a", new_text: "b" })).toMatchObject({ failed: true });
+});
+
+test("a note from Windows keeps its beginning and its line ends", () => {
+  const { run, workspace } = setup();
+  workspace.save("notes/ARP.md", "\uFEFF一\r\n二\r\n三\r\n");
+  expect(run("read_file", { name: "notes/ARP.md" }).text).toBe("一\n二\n三\n");
+  expect(run("edit_file", { name: "notes/ARP.md", old_text: "一\n二", new_text: "一\n新\n二" }).failed).toBe(false);
+  expect(workspace.current("notes/ARP.md")?.text).toBe("\uFEFF一\r\n新\r\n二\r\n三\r\n");
+  expect(run("edit_file", { name: "notes/ARP.md", old_text: "二\r\n三", new_text: "四\r\n三" }).failed).toBe(false);
+  expect(workspace.current("notes/ARP.md")?.text).toBe("\uFEFF一\r\n新\r\n四\r\n三\r\n");
+  run("write_file", { name: "notes/ARP.md", content: "甲\n乙" });
+  expect(workspace.current("notes/ARP.md")?.text).toBe("\uFEFF甲\r\n乙");
+});
+
+test.each(["notes/ARP.md", ".\\notes\\ARP.md"])("a note has to be read before it is changed: %s", (name) => {
+  const { run, workspace } = setup();
+  workspace.save("notes/ARP.md", "一");
+  const write = () => run("write_file", { name, content: "AI" });
+  const edit = (old_text: string) => run("edit_file", { name, old_text, new_text: "二" });
+  for (const refused of [write(), edit("一")]) {
+    expect(refused.failed).toBe(true);
+    expect(refused.text).toContain("read_file");
+  }
+  expect(workspace.read("notes/ARP.md")).toBe("一");
+  run("read_file", { name });
+  expect(edit("一").failed).toBe(false);
+  expect(write().failed).toBe(false);   // it knows what it wrote itself
+  workspace.save("notes/ARP.md", "我改了 AI");
+  for (const refused of [write(), edit("AI")]) expect(refused).toMatchObject({ failed: true });
+  expect(workspace.read("notes/ARP.md")).toBe("我改了 AI");
+  run("read_file", { name });
+  expect(write().failed).toBe(false);
+});
+
+test("a new note and files that are no notes need no reading", () => {
+  const { run, workspace } = setup();
+  workspace.write("arp.html", "一");
+  expect(run("write_file", { name: "arp.html", content: "二" }).failed).toBe(false);
+  expect(run("write_file", { name: "notes/TCP.md", content: "新" }).failed).toBe(false);
+  expect(run("edit_file", { name: "notes/TCP.md", old_text: "新", new_text: "旧" }).failed).toBe(false);
+});
+
+test("a long note has to be read to its end before it is written anew", () => {
+  const long = `${"甲".repeat(60_000)}尾`;
+  const { run, workspace } = setup();
+  workspace.save("notes/ARP.md", long);
+  const write = () => run("write_file", { name: "notes/ARP.md", content: "短" });
+  run("read_file", { name: "notes/ARP.md", part: 1 });
+  expect(write().text).toMatch(/part 2/);
+  expect(run("edit_file", { name: "notes/ARP.md", old_text: "尾", new_text: "末" }).failed).toBe(false);
+  expect(write()).toMatchObject({ failed: true });   // one change does not mean that it has seen the rest
+  run("read_file", { name: "notes/ARP.md", part: 1 });
+  run("read_file", { name: "notes/ARP.md", part: 2 });
+  expect(write().failed).toBe(false);
+  expect(workspace.read("notes/ARP.md")).toBe("短");
+});
+
+test("a note whose text was cut on the way to the model does not count as read", () => {
+  const { run, workspace } = setup({}, { resultChars: 40 });
+  workspace.save("notes/ARP.md", "长".repeat(100));
+  run("read_file", { name: "notes/ARP.md" });
+  expect(run("write_file", { name: "notes/ARP.md", content: "短" })).toMatchObject({ failed: true });
+  expect(workspace.read("notes/ARP.md")).toHaveLength(100);
+});
+
+test("a change of a note can be traced", () => {
+  const { run, workspace, workspaces, steps } = setup();
+  workspace.save("notes/ARP.md", "我的");
+  run("read_file", { name: "notes/ARP.md" });
+  run("edit_file", { name: "notes/ARP.md", old_text: "我", new_text: "你" });
+  run("write_file", { name: "notes/新.md", content: "新" });
+  const changes = steps.flatMap((step) => step.kind === "write" ? [step.change] : []);
+  const words = (version: string | null | undefined) => version && workspaces.version(version)?.toString();
+  expect(changes.map((change) => [words(change?.before), words(change?.after)])).toEqual([["我的", "你的"], [null, "新"]]);
+});
+
+test("the note that is open is marked, and what notes are is said without how to write them", () => {
+  const { run, workspace, tools } = setup({ viewing: { section: "1.1 ARP", page: 2, note: "ARP" } });
+  workspace.save("notes/ARP.md", "一");
+  workspace.save("notes/TCP.md", "二");
+  expect(run("list_files").text).toBe("notes/ARP.md (3 bytes, open beside the conversation)\nnotes/TCP.md (3 bytes)");
+  const said = (name: string) => tools.find((tool) => tool.name === name)?.description;
+  expect(said("list_files")).toContain("notes/ holds the learner's notes");
+  for (const name of ["write_file", "edit_file"]) expect(said(name)).toContain("read first");
 });

@@ -57,6 +57,7 @@ export const MIGRATIONS = [
    ALTER TABLE messages ADD COLUMN page INTEGER;`,
   `ALTER TABLE messages ADD COLUMN quoted_id TEXT REFERENCES messages(id);
    ALTER TABLE messages ADD COLUMN quote TEXT;`,
+  "ALTER TABLE messages ADD COLUMN open_note TEXT;",
 ];
 
 export function openDb(file: string): DatabaseSync {

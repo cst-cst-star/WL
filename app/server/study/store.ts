@@ -14,6 +14,7 @@ const THREADS = `SELECT t.id, t.section_id AS sectionId, t.kind, t.message_id AS
 const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, m.steps, m.sources, m.files, m.usage, m.quoted_id AS quotedId, m.quote, ${SELECTION}
   FROM messages m LEFT JOIN selections s ON s.id = m.selection_id`;
 const PNG_URL = "data:image/png;base64,";
+const Viewed = z.object({ page: z.number().nullable(), note: z.string().nullable() });
 const PickedRow = z.object({ page: z.number(), text: z.string(), hasImage: z.number() });
 
 type Row = Record<string, unknown>;
@@ -79,20 +80,20 @@ export class StudyStore {
   }
 
   /** Stores a question together with the empty answer that is about to be written. */
-  addQuestion(threadId: string, text: string, selectionId: string | null, quote: Quote | null, page: number | null): { userMessageId: string; assistantMessageId: string } {
+  addQuestion(threadId: string, text: string, selectionId: string | null, quote: Quote | null, page: number | null, note: string | null): { userMessageId: string; assistantMessageId: string } {
     const ids = { userMessageId: randomUUID(), assistantMessageId: randomUUID() };
     write(() => transaction(this.#db, () => {
       const next = Number(this.#db.prepare("SELECT COALESCE(MAX(ord) + 1, 0) AS next FROM messages WHERE thread_id = ?").get(threadId)?.next);
-      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, quoted_id, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, quote?.messageId ?? null, quote?.quote ?? null);
-      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null);
+      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, open_note, quoted_id, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, note, quote?.messageId ?? null, quote?.quote ?? null);
+      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null, null);
     }));
     return ids;
   }
 
-  /** The page of the book that was in view when a question was asked. */
-  viewedPage(messageId: string): number | null {
-    return z.number().nullable().parse(this.#db.prepare("SELECT page FROM messages WHERE id = ?").get(messageId)?.page ?? null);
+  /** The page of the book and the note that were in view when a question was asked. */
+  viewed(messageId: string): { page: number | null; note: string | null } {
+    return Viewed.parse({ ...(this.#db.prepare("SELECT page, open_note AS note FROM messages WHERE id = ?").get(messageId) ?? { page: null, note: null }) });
   }
 
   update(messageId: string, { text, status, error, citations, steps, sources, files, usage }: Ending): void {

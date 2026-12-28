@@ -68,11 +68,11 @@ export class StudyService {
 
   selectionImage(selectionId: string): Buffer { return this.#deps.store.image(selectionId); }
 
-  send(threadId: string, { text, selection, quote, page }: Question): { userMessageId: string; assistantMessageId: string } {
+  send(threadId: string, { text, selection, quote, page, note = null }: Question): { userMessageId: string; assistantMessageId: string } {
     const thread = this.#idle(threadId);
     const { bookId } = this.#deps.library.getSection(thread.sectionId);
     if (quote) this.#checkQuote(thread.sectionId, quote);
-    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), quote, page);
+    const ids = this.#deps.store.addQuestion(threadId, text, selection && this.#keep(bookId, selection), quote, page, note);
     this.#publish(threadId, { type: "message", message: this.#deps.store.message(ids.userMessageId) });
     this.#start(thread, ids.assistantMessageId, NOTHING);
     return ids;
@@ -254,7 +254,7 @@ export class StudyService {
     const picked = (selection: NonNullable<Message["selection"]>) => store.picked(selection.id, selection.id === pictured?.id);
     const past = ({ role, text, selection, quote }: Message): PastTurn => ({ role, text, picked: selection && picked(selection), quote: quote?.quote ?? null });
     const tools = toolbox({
-      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id) },
+      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, ...store.viewed(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
       ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
         title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.id !== messageId && message.text.trim()),

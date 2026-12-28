@@ -430,9 +430,34 @@ test("a complete answer keeps its last words, whatever they look like", async ()
 test("what a crash left of an answer is part of the conversation from then on", async () => {
   const { service, section, asked, store } = await study();
   const { id } = service.mainThread(section.id);
-  const { assistantMessageId } = store.addQuestion(id, "先问", null, null, 1);
+  const { assistantMessageId } = store.addQuestion(id, "先问", null, null, 1, null);
   store.update(assistantMessageId, { text: "写到一半", citations: [], steps: [], sources: [], files: [], usage: null, status: "streaming", error: null });
   service.send(id, ask("最后一句是什么意思"));
   await settle();
   expect(asked[0]?.request.turns.map(({ text }) => text)).toEqual(["先问", "写到一半", "最后一句是什么意思"]);
+});
+
+test("the note that is open when a question is asked is known to its answer, also when it is tried again", async () => {
+  const { service, section, workspaces, book, asked } = await study();
+  workspaces.of(book.id).save("notes/ARP.md", "一");
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, { text: "问", selection: null, quote: null, page: 1, note: "ARP" });
+  await settle();
+  expect(asked[0]?.use("list_files").text).toContain("open beside");
+  asked[0]?.fail(new WlError("network", "offline", "连不上。", { retryable: true }));
+  await settle();
+  service.retry(assistantMessageId);
+  await settle();
+  expect(asked[1]?.use("list_files").text).toContain("open beside");
+});
+
+test("what the AI did to a note is stored with its answer", async () => {
+  const { service, section, asked, store } = await study();
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, { text: "记", selection: null, quote: null, page: 1 });
+  await settle();
+  asked[0]?.use("write_file", { name: "notes/ARP.md", content: "一" });
+  asked[0]?.say("好"); asked[0]?.done();
+  await settle();
+  expect(store.message(assistantMessageId).steps).toEqual([{ kind: "write", name: "notes/ARP.md", failed: false, change: { before: null, after: expect.stringMatching(/^[0-9a-f]{64}$/) as string } }]);
 });

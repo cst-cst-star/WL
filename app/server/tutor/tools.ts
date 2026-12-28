@@ -1,7 +1,10 @@
 /** The environment an answer is written in: what the AI can look at and do. It decides itself whether and how often to use it. */
 import { z } from "zod";
 import { blockText } from "../../shared/blocks.ts";
-import type { Block, Book, FileRef, Section, Step, ThreadKind } from "../../shared/contracts.ts";
+import type { Block, Book, FileRef, NoteChange, Section, Step, ThreadKind } from "../../shared/contracts.ts";
+import { isNote, notePage } from "../../shared/notes.ts";
+import { joinFormat, splitFormat } from "../../shared/text-format.ts";
+import type { Workspace } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { AgentTool } from "./model.ts";
 
@@ -14,18 +17,18 @@ const MAX_FOUND = 40;
 const EXCERPT = 300;
 
 type Conversation = { title: string; kind: ThreadKind; messages: { role: "user" | "assistant"; text: string }[] };
-type Files = {
-  list(): { name: string; bytes: number }[]; read(name: string): string; write(name: string, content: string): FileRef;
-};
+type Files = Pick<Workspace, "list" | "read" | "write" | "current" | "freeze">;
 export type Environment = {
-  book: Book; sections: Section[]; viewing: { section: string; page: number | null }; workspace: Files;
+  book: Book; sections: Section[]; viewing: { section: string; page: number | null; note: string | null }; workspace: Files;
   blocks: (first: number, last: number) => Block[];
   /** Every earlier conversation about the book, oldest first. Left out for a side question, which starts from nothing. */
   history?: () => Conversation[];
 };
 type Reports = { step: (step: Step) => void; file: (file: FileRef) => void };
 /** `Step` without `failed`, which is known only after the tool has run. */
-type Doing<S = Step> = S extends Step ? Omit<S, "failed"> : never;
+type Doing<S = Step> = S extends Step ? Omit<S, "failed" | "change"> : never;
+/** What a tool says to the model. `onWhole` is called when all of it could be passed on. */
+type Outcome = { text: string; change?: NoteChange | undefined; onWhole?: () => void };
 
 const Part = z.int().min(1).optional().describe("Which part, from 1. Leave it out for the first.");
 
@@ -37,32 +40,38 @@ export function toolbox(environment: Environment, on: Reports, limits: Partial<t
   const { resultChars, totalChars } = { ...LIMITS, ...limits };
   let returned = 0;
 
-  const define = <S extends z.ZodType>(name: string, description: string, schema: S, doing: (input: z.infer<S>) => Doing, work: (input: z.infer<S>) => string): AgentTool => ({
+  const define: Define = (name, description, schema, doing, work) => ({
     name, description, parameters: z.toJSONSchema(schema),
     run: (raw) => {
       const input = schema.safeParse(raw);
       if (!input.success) return { text: `The input does not fit. ${z.prettifyError(input.error)}`, failed: true };
       if (returned >= totalChars) return { text: "Enough has been read for one question. Answer with what you have.", failed: true };
-      let text: string;
+      let outcome: Outcome;
       let failed = false;
       try {
-        text = work(input.data);
+        const said = work(input.data);
+        outcome = typeof said === "string" ? { text: said } : said;
       } catch (error) {
         failed = true;
-        text = error instanceof Refusal || error instanceof WlError ? error.message : "This tool failed for a reason inside WL. Go on without it.";
+        const text = error instanceof Refusal || error instanceof WlError ? error.message : "This tool failed for a reason inside WL. Go on without it.";
+        outcome = { text };
       }
-      on.step({ ...doing(input.data), failed });
+      const { change, onWhole } = outcome;
+      let { text } = outcome;
+      const step = doing(input.data);
+      on.step(change && step.kind === "write" ? { ...step, failed, change } : { ...step, failed });
       const room = Math.min(resultChars, totalChars - returned);
-      if (text.length > room) text = `${text.slice(0, Math.max(0, room - CUT.length))}${CUT}`.slice(0, room);
+      if (text.length <= room) onWhole?.();
+      else text = `${text.slice(0, Math.max(0, room - CUT.length))}${CUT}`.slice(0, room);
       returned += text.length;
       return { text, failed };
     },
   });
 
-  return [...bookTools(environment, define), ...(environment.history ? historyTools(environment.history, define) : []), ...fileTools(environment.workspace, on, define)];
+  return [...bookTools(environment, define), ...(environment.history ? historyTools(environment.history, define) : []), ...fileTools(environment.workspace, environment.viewing.note, on, define)];
 }
 
-type Define = <S extends z.ZodType>(name: string, description: string, schema: S, doing: (input: z.infer<S>) => Doing, work: (input: z.infer<S>) => string) => AgentTool;
+type Define = <S extends z.ZodType>(name: string, description: string, schema: S, doing: (input: z.infer<S>) => Doing, work: (input: z.infer<S>) => string | Outcome) => AgentTool;
 
 function bookTools({ book, sections, viewing, blocks }: Environment, define: Define): AgentTool[] {
   const readable = (first: number, last: number) => blocks(first, last).filter((block) => block.type !== "margin" && block.text.trim())
@@ -111,25 +120,71 @@ function historyTools(history: () => Conversation[], define: Define): AgentTool[
   ];
 }
 
-function fileTools(workspace: Files, on: Reports, define: Define): AgentTool[] {
+function fileTools(workspace: Files, openNote: string | null, on: Reports, define: Define): AgentTool[] {
+  /** The notes as the model has seen them for this question. The learner writes in them too, so only what is still like this may be changed. */
+  const seen = new Map<string, { version: string; parts: Set<number>; whole: boolean }>();
+
+  const readNote = (name: string, part: number): Outcome => {
+    const note = workspace.current(name);
+    if (!note) return { text: workspace.read(name) };   // says that there is none
+    const { body } = splitFormat(note.text);
+    return { text: partOf(body, part), onWhole: () => {
+      const known = seen.get(note.name);
+      const parts = new Set(known?.version === note.version ? known.parts : []).add(part);
+      seen.set(note.name, { version: note.version, parts, whole: (known?.version === note.version && known.whole) || parts.size === partsIn(body) });
+    } };
+  };
+  /** Writes a file made from the one there is. Reading, checking and writing happen in one go: no other change can come in between. */
+  const rewrite = (name: string, whole: boolean, make: (old: string | null) => string): Outcome => {
+    const old = isNote(name) || !whole ? workspace.current(name) : null;
+    const known = old && seen.get(old.name);
+    if (old && isNote(name)) {
+      if (known?.version !== old.version) throw new Refusal(`The learner's note ${old.name} ${known ? "has changed since you read it" : "is already there"}. Read it with read_file first.`);
+      if (whole && !known.whole) {
+        const missing = Array.from({ length: partsIn(splitFormat(old.text).body) }, (_, i) => i + 1).find((part) => !known.parts.has(part));
+        throw new Refusal(`You have not read all of ${old.name}, and writing it anew would lose the rest. Read part ${missing ?? 1} with read_file first, or change one place with edit_file.`);
+      }
+    }
+    const { body, format } = splitFormat(old?.text ?? "");
+    const text = make(old && body);
+    if (old && isNote(name)) workspace.freeze(name);   // so that the change can be taken back
+    const file = workspace.write(name, old ? joinFormat(text, format) : text);
+    on.file(file);
+    if (!isNote(name)) return { text: `Written: ${file.name}` };
+    seen.set(file.name, { version: file.version, parts: new Set(), whole: whole || known?.whole === true });
+    return { text: `Written: ${file.name}`, change: { before: old?.version ?? null, after: file.version } };
+  };
+
   return [
-    define("list_files", "The files in your own workspace for this book. They stay from one conversation to the next.", z.object({}), () => ({ kind: "files" }), () =>
-      workspace.list().map(({ name, bytes }) => `${name} (${bytes} bytes)`).join("\n") || "The workspace is empty."),
-    define("read_file", "The text of a file in your workspace. A long one comes in parts.", z.object({ name: z.string(), part: Part }), ({ name }) => ({ kind: "read", name }), ({ name, part }) => partOf(workspace.read(name), part)),
+    define("list_files", "The files in your own workspace for this book. They stay from one conversation to the next. notes/ holds the learner's notes, Markdown pages they read and edit beside the conversation.",
+      z.object({}), () => ({ kind: "files" }), () =>
+        workspace.list().map(({ name, bytes }) => `${name} (${bytes} bytes${isNote(name) && notePage(name) === openNote ? ", open beside the conversation" : ""})`).join("\n") || "The workspace is empty."),
+    define("read_file", "The text of a file in your workspace. A long one comes in parts.", z.object({ name: z.string(), part: Part }), ({ name }) => ({ kind: "read", name }),
+      ({ name, part }) => isNote(name) ? readNote(name, part ?? 1) : partOf(workspace.read(name), part)),
     define("write_file", "Writes a text file in your workspace, replacing one of the same name. To show an HTML page or an SVG picture in the answer, put ![title](name) on a line of its own "
       + "where it belongs. An HTML page must be a single file with its styles and scripts inside: it runs without network access and cannot load anything. "
       + "The learner starts it in a frame as wide as the text and 416 pixels high, which can fill the screen, so its layout should adapt to its size. "
-      + "Flowcharts, sequence diagrams and the like need no file: a fenced code block with the language mermaid in the answer is drawn as a diagram.",
-      z.object({ name: z.string().describe("A path inside the workspace, such as arp.html"), content: z.string() }), ({ name }) => ({ kind: "write", name }), ({ name, content }) => {
-        const file = workspace.write(name, content);
-        on.file(file);
-        return `Written: ${file.name}`;
-      }),
+      + "Flowcharts, sequence diagrams and the like need no file: a fenced code block with the language mermaid in the answer is drawn as a diagram. "
+      + "An existing page in notes/ has to be read first, to its end.",
+      z.object({ name: z.string().describe("A path inside the workspace, such as arp.html"), content: z.string() }), ({ name }) => ({ kind: "write", name }),
+      ({ name, content }) => rewrite(name, true, () => content)),
+    define("edit_file", "Replaces one passage of a text file in your workspace and leaves the rest as it is. old_text must occur exactly once. A page in notes/ has to be read first.",
+      z.object({ name: z.string(), old_text: z.string().min(1), new_text: z.string() }), ({ name }) => ({ kind: "write", name }),
+      ({ name, old_text, new_text }) => rewrite(name, false, (old) => {
+        if (old === null) throw new Refusal(`There is no file ${JSON.stringify(name)} in the workspace. list_files lists them.`);
+        const plain = (text: string) => old.includes("\r") ? text : text.replaceAll("\r\n", "\n");
+        const [before, after, ...more] = old.split(plain(old_text));
+        if (after === undefined) throw new Refusal(`old_text is not in ${name}. Copy it from read_file exactly.`);
+        if (more.length) throw new Refusal(`old_text occurs ${more.length + 1} times in ${name}. Take more of what is around it.`);
+        return before + plain(new_text) + after;
+      })),
   ];
 }
 
+const partsIn = (text: string) => Math.max(1, Math.ceil(text.length / PART));
+
 function partOf(text: string, part = 1): string {
-  const parts = Math.max(1, Math.ceil(text.length / PART));
+  const parts = partsIn(text);
   if (part > parts) throw new Refusal(`There are only ${parts} parts.`);
   // An emoji takes two places in a string. One that lies across a border belongs to the part before it.
   const border = (at: number) => /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(at - 1, at + 1)) ? at + 1 : at;

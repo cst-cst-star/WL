@@ -83,23 +83,6 @@ export type ThreadKind = z.infer<typeof ThreadKind>;
 export const Citation = z.object({ ref: z.string(), page: Page });
 export type Citation = z.infer<typeof Citation>;
 
-/** One thing the AI did while answering. The pages of `pages` and the name of a file can be opened from the answer. */
-const failed = z.boolean();
-export const Step = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("contents"), failed }),
-  z.object({ kind: z.literal("pages"), from: Page, to: Page, failed }),
-  z.object({ kind: z.literal("book"), words: z.string(), failed }),
-  z.object({ kind: z.literal("web"), query: z.string().nullable(), url: z.string().nullable(), failed }),
-  z.object({ kind: z.literal("history"), words: z.string().nullable(), failed }),
-  z.object({ kind: z.literal("files"), failed }),
-  z.object({ kind: z.literal("read"), name: z.string(), failed }),
-  z.object({ kind: z.literal("write"), name: z.string(), failed }),
-]);
-export type Step = z.infer<typeof Step>;
-
-export const WebSource = z.object({ url: z.url({ protocol: /^https?$/ }), title: z.string() });
-export type WebSource = z.infer<typeof WebSource>;
-
 /** A file the AI wrote, as it was at one moment: `version` is the SHA-256 of its content. */
 export const FileRef = z.object({ name: z.string(), version: z.string().regex(/^[0-9a-f]{64}$/) });
 export type FileRef = z.infer<typeof FileRef>;
@@ -117,6 +100,24 @@ export type SaveNote = z.infer<typeof SaveNote>;
 /** What one change of the AI did to a page. `before` is null when it made the page. */
 export const NoteChange = z.object({ before: Version.nullable(), after: Version });
 export type NoteChange = z.infer<typeof NoteChange>;
+
+/** One thing the AI did while answering. The pages of `pages` and the name of a file can be opened from the answer. */
+const failed = z.boolean();
+export const Step = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("contents"), failed }),
+  z.object({ kind: z.literal("pages"), from: Page, to: Page, failed }),
+  z.object({ kind: z.literal("book"), words: z.string(), failed }),
+  z.object({ kind: z.literal("web"), query: z.string().nullable(), url: z.string().nullable(), failed }),
+  z.object({ kind: z.literal("history"), words: z.string().nullable(), failed }),
+  z.object({ kind: z.literal("files"), failed }),
+  z.object({ kind: z.literal("read"), name: z.string(), failed }),
+  // `change` is there when the file is a note, so that the learner can look at the change and take it back.
+  z.object({ kind: z.literal("write"), name: z.string(), failed, change: NoteChange.optional() }),
+]);
+export type Step = z.infer<typeof Step>;
+
+export const WebSource = z.object({ url: z.url({ protocol: /^https?$/ }), title: z.string() });
+export type WebSource = z.infer<typeof WebSource>;
 
 /** Tokens. `input` leaves out what was `cached`. */
 export const Usage = z.object({ input: z.number(), cached: z.number(), output: z.number() });
@@ -163,8 +164,8 @@ export const StudyEvent = z.discriminatedUnion("type", [
 ]);
 export type StudyEvent = z.infer<typeof StudyEvent>;
 
-/** What the learner says. A side question's first message leaves out what the thread started from. `page` is the one in view. */
-export const Question = z.object({ text: z.string().trim().min(1).max(20_000), selection: SelectionInput.nullable(), quote: Quote.nullable(), page: Page.nullable() });
+/** What the learner says. A side question's first message leaves out what the thread started from. `page` and `note` are those in view. */
+export const Question = z.object({ text: z.string().trim().min(1).max(20_000), selection: SelectionInput.nullable(), quote: Quote.nullable(), page: Page.nullable(), note: z.string().nullable().optional() });
 export type Question = z.infer<typeof Question>;
 export const NewSide = z.union([z.object({ selection: SelectionInput }), Quote]).nullable();
 export type NewSide = z.infer<typeof NewSide>;
