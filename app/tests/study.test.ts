@@ -488,3 +488,12 @@ test("a change of a note stays with the answer when it is tried again, whichever
   expect(logged.map((line) => (JSON.parse(line) as { tools: number }).tools)).toEqual([1, 1, 0]);   // each attempt counts its own
   expect(pages()).toEqual(["notes/一.md", "notes/二.md"]);
 });
+
+test("a change of a note is stored with the answer at once, so that a crash does not separate them", async () => {
+  const { service, section, asked, store } = await study();
+  const { id } = service.mainThread(section.id);
+  const { assistantMessageId } = service.send(id, { text: "记", selection: null, quote: null, page: 1 });
+  await settle();
+  asked[0]?.use("write_file", { name: "notes/一.md", content: "一" });
+  expect(store.message(assistantMessageId).steps).toMatchObject([{ kind: "write", change: { before: null } }]);
+});

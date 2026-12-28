@@ -138,6 +138,7 @@ test("words typed while a conflict comes to light are part of it", async () => {
   api.note.mockImplementationOnce(() => { page.edited("我写的，还有"); return load(); });
   page.edited("我写的");
   await second();
+  await second();
   expect(sent.map(({ text }) => text)).toEqual(["我写的", "我写的，还有"]);   // the server keeps every text it refuses
   expect(state()?.status).toBe("conflict");
 });
@@ -195,4 +196,61 @@ test("a change from elsewhere waits for the word being composed, also when somet
   compose(false);
   await second();
   expect(state()?.status).toBe("conflict");
+});
+
+test("while a save is on its way, a word being composed is neither saved after it nor broken off by its refusal", async () => {
+  const { page, api, sent, compose, write, state } = setup();
+  const save = api.saveNote.getMockImplementation()!;
+  let arrive: () => void = () => undefined;
+  const slowly = async (...args: Parameters<typeof save>) => { await new Promise<void>((resolve) => { arrive = resolve; }); return save(...args); };
+  api.saveNote.mockImplementationOnce(slowly);
+  page.edited("一二");
+  await second();
+  compose(true);
+  page.edited("一二ni");
+  arrive();
+  await second();
+  expect(sent.map(({ text }) => text)).toEqual(["一二"]);
+  page.edited("一二你");
+  compose(false);
+  api.saveNote.mockImplementationOnce(slowly);
+  await second();
+  compose(true);
+  page.edited("一二你ha");
+  write("AI 写的");
+  arrive();
+  await second();
+  expect(state()?.status).toBe("waiting");
+  compose(false);
+  await second();
+  expect(state()?.status).toBe("conflict");
+});
+
+test("text taken back while its save is on its way still counts as unsaved", async () => {
+  const { page, api, file } = setup();
+  const save = api.saveNote.getMockImplementation()!;
+  let arrive: () => void = () => undefined;
+  api.saveNote.mockImplementationOnce(async (...args) => { await new Promise<void>((resolve) => { arrive = resolve; }); return save(...args); });
+  page.edited("一二");
+  await second();
+  page.edited("一");
+  expect(page.unsaved).toBe(true);
+  arrive();
+  await second();
+  await second();
+  expect(file.note?.text).toBe("一");
+  expect(page.unsaved).toBe(false);
+});
+
+test("a changed page that cannot be read says so instead of passing for saved, until it can be", async () => {
+  const { page, api, state, write, shown } = setup();
+  const { version } = write("AI 写的");
+  api.note.mockImplementationOnce(offline);
+  await page.seen(version);
+  expect(state()).toBeUndefined();   // the next look asks again
+  api.note.mockImplementationOnce(() => Promise.reject(new ApiFailure("file_too_large", "这个文件太大了。", false)));
+  await page.seen(version);
+  expect(state()).toMatchObject({ status: "failed", problem: "这个文件太大了。" });
+  await page.seen(version);
+  expect([state()?.status, shown]).toEqual(["saved", ["AI 写的"]]);
 });

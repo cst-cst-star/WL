@@ -228,3 +228,9 @@ test("a passage from the book says which page it is from, and opens the notes", 
   expect([...kept.keys()]).toEqual(["书"]);
   expect(screen.queryByText(/选中了第 1 页的内容/)).toBeNull();
 });
+
+test("the width chosen before there were notes still holds", async () => {
+  localStorage.setItem("wl:split", "40");
+  setup();
+  expect((await screen.findByRole("separator", { name: "调整两栏宽度" })).getAttribute("aria-valuenow")).toBe("40");
+});

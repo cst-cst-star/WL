@@ -140,6 +140,11 @@ function fileTools(workspace: Files, openNote: string | null, on: Reports, defin
     const known = old && seen.get(old.name);
     const same = !old && isNote(name) && workspace.list().find((file) => isNote(file.name) && samePage(notePage(file.name), notePage(name)));
     if (same) throw new Refusal(`That is the page ${same.name}. Use this name for it.`);
+    const lost = !old && isNote(name) && [...seen.keys()].find((read) => samePage(notePage(read), notePage(name)));
+    if (lost) {
+      seen.delete(lost);
+      throw new Refusal(`The page ${lost} was removed or renamed since you read it. list_files shows the pages there are. Write it again only if it should be made anew.`);
+    }
     if (old && isNote(name)) {
       if (known?.version !== old.version) throw new Refusal(`The learner's note ${old.name} ${known ? "has changed since you read it" : "is already there"}. Read it with read_file first.`);
       if (whole && !known.whole) {

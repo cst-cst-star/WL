@@ -18,5 +18,5 @@ test("a table does not swallow the line that says where it is from", () => {
 test("a section gives a page name that every system accepts", () => {
   expect(pageNameFor("4.2 寻址方式")).toBe("4.2 寻址方式");
   expect(pageNameFor("TCP/IP: 为什么?")).toBe("TCP-IP- 为什么-");
-  for (const title of ["a\\b", "什么是 <T>…", "结尾.", " ", "长".repeat(400), "a\tb"]) expect(isSafeName(pageNameFor(title)), title).toBe(true);
+  for (const title of ["a\\b", "什么是 <T>…", "结尾.", " ", "长".repeat(400), "a\tb", "AUX", "con.1 序"]) expect(isSafeName(pageNameFor(title)), title).toBe(true);
 });

@@ -25,7 +25,13 @@ function setup(pages: Record<string, string> = {}, files = [] as { name: string;
     return <Notes ref={ref} api={api} bookId="b" shown={!hidden} pages={listed} onChanged={refresh} onOpen={onOpen} onHide={() => setHidden(true)} />;
   }
   render(<Panel />);
-  const record = (passage: string, page: string) => act(async () => { hide(false); await handle()?.record(passage, page); });
+  /** Not awaited inside `act`, which holds back the page this waits for. */
+  const record = async (passage: string, page: string) => {
+    let recording: Promise<void> | undefined;
+    act(() => { hide(false); });
+    await act(async () => { recording = handle()?.record(passage, page); recording?.catch(() => undefined); await Promise.resolve(); });
+    await recording;
+  };
   return { ...server, onOpen, record, hide: (now: boolean) => act(() => hide(now)) };
 }
 const click = (name: string | RegExp, place = screen as Pick<typeof screen, "getByRole">) => act(async () => { fireEvent.click(place.getByRole("button", { name })); await Promise.resolve(); });
@@ -244,4 +250,40 @@ test("words marked in a page can go into another one, with the page they are fro
   await click("TCP");
   await waitFor(() => expect(tabs()).toEqual(["ARP", "TCP"]));
   await waitFor(() => expect(textIn(editorIn())).toBe("四\n\n> 二\n> （笔记：ARP）\n\n"));
+});
+
+test("a page whose words cannot be saved is not removed", async () => {
+  const { api } = setup({ ARP: "一" });
+  await open("ARP");
+  api.saveNote.mockImplementation(() => Promise.reject(new ApiFailure("file_too_large", "太大了。", false)));
+  type(editorIn(), "加");
+  await click("全部");
+  await click("删除 ARP");
+  await click("确认删除");
+  await screen.findByText(/还有没存上的字/);
+  expect(api.removeNote).not.toHaveBeenCalled();
+  expect(tabs()).toEqual(["ARP"]);
+});
+
+test("a passage counts as recorded only once it is in the page", async () => {
+  const { api, record } = setup({ ARP: "一" });
+  await screen.findByRole("list", { name: "全部笔记" });
+  api.note.mockImplementation(() => Promise.reject(new ApiFailure("offline", "连不上 WL。", true)));
+  await expect(record("> 引用", "ARP")).rejects.toThrow("连不上 WL。");
+  await expect(record("> 引用", "ARP")).rejects.toThrow("连不上 WL。");   // the page is open now, but still not read
+
+  const load = fakeNotes({ ARP: "一" }).api.note;
+  let arrive: () => void = () => undefined;
+  api.note.mockImplementation(async (...args) => { await new Promise<void>((resolve) => { arrive = resolve; }); return load(...args); });
+  await click("重新读取");
+  let done = false;
+  const recording = record("> 引用", "ARP").then(() => { done = true; });
+  await pass(100);
+  expect(done).toBe(false);
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  arrive();
+  await recording;
+  expect(textIn(editorIn())).toBe("一\n\n> 引用\n\n");
 });

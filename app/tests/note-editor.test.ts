@@ -108,3 +108,15 @@ test("the place is marked while the learner is elsewhere", () => {
   expect(onChange).toHaveBeenCalledTimes(1);
   expect(textOf(view)).not.toContain("记到这里");
 });
+
+test("a page of mixed line ends that changes elsewhere keeps its place and what can be undone", () => {
+  for (const start of ["一\r\n\n二\n", "一\n\n二\n"]) {
+    const { view } = open(start, 1);
+    view.dispatch({ changes: { from: 1, insert: "甲" }, selection: { anchor: 2 } });
+    mergeIn(view, "新\r\n\n一甲\r\n\n二\n");
+    expect(textOf(view)).toBe("新\r\n\n一甲\r\n\n二\n");
+    expect(view.state.sliceDoc(0, view.state.selection.main.head)).toBe("新\r\n\n一甲");
+    undo(view);
+    expect(textOf(view)).toBe("新\r\n\n一\r\n\n二\n");
+  }
+});

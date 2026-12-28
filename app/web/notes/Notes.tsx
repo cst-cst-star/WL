@@ -23,6 +23,7 @@ type Props = {
 };
 /** `id` stays when a page is renamed. */
 type Tab = { id: number; name: string };
+type Waiting = { passage: string; done: () => void; failed: (why: unknown) => void };
 type Asking = { kind: "new" } | { kind: "rename" | "remove"; page: string };
 
 const Remembered = z.object({ open: z.array(z.string()), active: z.string().nullable() });
@@ -45,7 +46,14 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const nextId = useRef(tabs.length);
   const handles = useRef(new Map<number, PageHandle>());
   /** Passages for pages that are still being read. */
-  const waiting = useRef(new Map<number, string[]>());
+  const waiting = useRef(new Map<number, Waiting[]>());
+  /** Pages that could not be read, and why. */
+  const unread = useRef(new Map<number, unknown>());
+  const giveUp = (id: number, why: unknown) => {
+    const passages = waiting.current.get(id) ?? [];
+    waiting.current.delete(id);
+    passages.forEach(({ failed }) => failed(why));
+  };
   const inView = tabs.find(({ id }) => id === active) ?? null;
   const openName = shown ? inView?.name ?? null : null;
 
@@ -56,7 +64,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   useEffect(() => {
     const onLeave = (event: BeforeUnloadEvent) => {
       const unsaved = [...handles.current.values()].filter((page) => page.unsaved());
-      if (!unsaved.length) return;
+      if (!unsaved.length && !waiting.current.size) return;
       unsaved.forEach((page) => void page.flush());
       event.preventDefault();
     };
@@ -73,9 +81,11 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
     setProblem(null);
     return id;
   };
-  const put = (id: number, passage: string) => {
+  /** Resolves once the passage is in the page. */
+  const put = async (id: number, passage: string) => {
     const page = handles.current.get(id);
-    if (!page) waiting.current.set(id, [...waiting.current.get(id) ?? [], passage]);
+    if (unread.current.has(id)) throw unread.current.get(id);
+    if (!page) await new Promise<void>((done, failed) => { waiting.current.set(id, [...waiting.current.get(id) ?? [], { passage, done, failed }]); });
     else if (!page.insert(passage)) throw new ApiFailure("note_conflict", "这一页有两份内容在等你选，先选好留哪一份，再记。", false);
   };
   const recordIn = async (name: string, passage: string) => {
@@ -89,16 +99,22 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       }
       await onChanged();
     }
-    put(open(page), passage);
+    await put(open(page), passage);
   };
   useImperativeHandle(ref, () => ({
     compare: (change, what) => setCompared({ change, what }),
     record: async (passage, fallbackPage) => {
       setCompared(null);
-      if (inView) put(inView.id, passage);
+      if (inView) await put(inView.id, passage);
       else await recordIn(fallbackPage, passage);
     },
     flush: async () => {
+      const passages = [...waiting.current.values()].flat();
+      await Promise.allSettled(passages.map((one) => new Promise<void>((settled) => {
+        const { done, failed } = one;
+        one.done = () => { done(); settled(); };
+        one.failed = (why) => { failed(why); settled(); };
+      })));
       const open = [...handles.current];
       const saved = await Promise.all(open.map(([, page]) => page.flush()));
       const left = open.find((_, i) => !saved[i]);
@@ -111,6 +127,8 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   }));
 
   const drop = (id: number) => {
+    giveUp(id, new ApiFailure("note_missing", "这一页已经关掉了，没有记上。", false));
+    unread.current.delete(id);
     setTabs((now) => now.filter((tab) => tab.id !== id));
     setActive((now) => now === id ? tabs.findLast((tab) => tab.id !== id)?.id ?? null : now);
   };
@@ -140,7 +158,8 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   });
   const removePage = (page: string) => attempt(async () => {
     const tab = tabs.find(({ name }) => name === page);
-    if (tab) await handles.current.get(tab.id)?.flush();   // so that what WL keeps of it is all there was
+    // What WL keeps of a removed page has to be all there was.
+    if (tab && await handles.current.get(tab.id)?.flush() === false) return setProblem("这一页还有没存上的字，先处理好再删除。");
     await api.removeNote(bookId, page);
     if (tab) drop(tab.id);
     setAsking(null);
@@ -190,12 +209,17 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
       )}
       {tabs.map(({ id, name }) => (
         <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active && !compared} onGone={() => drop(id)} onRecord={recordIn}
+          onRead={(problem) => {
+            if (problem === null) return void unread.current.delete(id);
+            unread.current.set(id, problem);
+            giveUp(id, problem);
+          }}
           ref={(page) => { 
             if (!page) return void handles.current.delete(id);
             handles.current.set(id, page);
             const passages = waiting.current.get(id) ?? [];
             waiting.current.delete(id);
-            passages.forEach((passage) => page.insert(passage));
+            passages.forEach(({ passage, done }) => { page.insert(passage); done(); });
           }} />
       ))}
     </section>

@@ -122,3 +122,12 @@ test("a page that has grown too large is shown, but neither replaced nor removed
     () => notes.undo("b", "ARP", { before: null, after: listed?.version ?? "" })]) expect(attempt).toThrow(code("file_too_large"));
   expect(fs.statSync(file).size).toBe(3 * 1024 * 1024);
 });
+
+test("a page is found however the case of its name is written", () => {
+  const { notes } = setup();
+  const { version } = notes.save("b", "ARP", { text: "一", base: null });
+  notes.rename("b", "ARP", "arp");
+  expect(notes.read("b", "ARP").version).toBe(version);
+  notes.undo("b", "ARP", { before: null, after: version });
+  expect(notes.list("b")).toEqual([]);
+});

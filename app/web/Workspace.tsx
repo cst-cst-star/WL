@@ -99,7 +99,10 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     setAttached(now);
     if (now) setShowContents(false);
   };
+  const recording = useRef(false);
   const record: Record = async (text, from) => {
+    if (recording.current) return false;   // a second click while the page is being read
+    recording.current = true;
     toggleNotes(true);
     const section = open?.title ?? book.title;
     const passage = passageOf(text, from === null ? { kind: "answer", section, date: today() } : { kind: "book", title: book.title, page: from });
@@ -110,6 +113,8 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     } catch (error) {
       setProblem(messageOf(error));
       return false;
+    } finally {
+      recording.current = false;
     }
   };
   const leave = async () => {
@@ -129,7 +134,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
         <ParseStatus progress={progress} trouble={trouble} onReconnect={refresh} onResume={() => act(api.resume(book.id))} />
       </header>
       {problem && <p role="alert" className="problem banner">{problem} <button type="button" className="quiet" onClick={() => setProblem(null)}>知道了</button></p>}
-      <Split name="notes" label="调整笔记的宽度" start={70} closed={!showNotes} left={<Split name="book" label="调整两栏宽度" start={58} left={pdf
+      <Split name="split-notes" label="调整笔记的宽度" start={70} closed={!showNotes} left={<Split name="split" label="调整两栏宽度" start={58} left={pdf
         ? <Reader book={book} pdf={pdf} progress={progress} selection={selection} target={target} loadBlocks={loadBlocks}
             onSelect={(picked) => attach(picked && { selection: picked })} onPageChange={onPageChange} onRetry={(n) => act(api.retryPage(book.id, n))} />
         : <section className="reader"><p className="opening">{problem ? "" : "正在打开教材"}</p></section>}
@@ -217,14 +222,14 @@ function useProgress(api: Api, bookId: string) {
   return { progress, trouble, refresh: useCallback(() => setRound((n) => n + 1), []) };
 }
 
-/** Two columns with a divider. `name` is what its place is remembered by, `start` the share of the left one at first. `closed` hides the right one, which stays alive. */
+/** Two columns with a divider. `name` is a class, and what its place is remembered by, `start` the share of the left one at first. `closed` hides the right one, which stays alive. */
 function Split({ name, label, start, closed = false, left, right }: { name: string; label: string; start: number; closed?: boolean; left: ReactNode; right: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
-  const [share, setShare] = useState(() => Number(recall(`split:${name}`)) || start);
+  const [share, setShare] = useState(() => Number(recall(name)) || start);
   const change = (value: number) => {
     const next = Math.min(80, Math.max(25, value));
     setShare(next);
-    remember(`split:${name}`, String(next));
+    remember(name, String(next));
   };
   const onMove = (event: PointerEvent) => {
     if (!event.buttons || !root.current) return;
@@ -236,7 +241,7 @@ function Split({ name, label, start, closed = false, left, right }: { name: stri
     if (event.key === "ArrowRight") change(share + 2);
   };
   return (
-    <div className={`split split-${name}`} ref={root} style={{ gridTemplateColumns: closed ? "minmax(0, 1fr)" : `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
+    <div className={`split ${name}`} ref={root} style={{ gridTemplateColumns: closed ? "minmax(0, 1fr)" : `minmax(0, ${share}fr) 9px minmax(0, ${100 - share}fr)` }}>
       {left}
       <div className="divider" hidden={closed} role="separator" aria-orientation="vertical" aria-label={label} aria-valuenow={Math.round(share)} tabIndex={0}
         onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={onMove} onKeyDown={onKey} />

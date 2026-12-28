@@ -26,6 +26,8 @@ export class OpenPage {
   #state: PageState = { status: "saved", problem: null, theirs: null };
   #timer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<void> | null = null;
+  /** Everything has to be saved now, also half a word. */
+  #urgent = false;
 
   constructor(api: Pick<Api, "note" | "saveNote">, bookId: string, note: Note, events: Events) {
     this.#api = api;
@@ -41,7 +43,8 @@ export class OpenPage {
 
   get text(): string { return this.#text; }
   get files(): FileRef[] { return this.#files; }
-  get unsaved(): boolean { return this.#text !== this.#saved && this.#state.status !== "gone"; }
+  /** Counts a save that is on its way: the file may yet become what has been taken back since. */
+  get unsaved(): boolean { return (this.#dirty || this.#saving !== null) && this.#state.status !== "gone"; }
 
   renamed(name: string): void { this.#name = name; }
 
@@ -55,19 +58,30 @@ export class OpenPage {
 
   /** Saves at once what is not saved yet. While a save is running, it also takes along what was typed since. */
   flush(): Promise<void> {
-    clearTimeout(this.#timer);
     if (this.#halted) return Promise.resolve();
-    return this.#saving ??= this.#save().finally(() => { this.#saving = null; });
+    this.#urgent = true;
+    return this.#start();
   }
 
   /** The version the server has now, or null when its list no longer has the page. */
   async seen(version: string | null): Promise<void> {
-    if (version === this.#version || this.#saving || this.#halted || this.#events.busy()) return;
-    if (this.unsaved) return this.flush();
-    const note = await this.#load().catch(() => undefined);   // the next look asks again
-    if (note === undefined || this.unsaved || this.#saving || this.#halted || this.#events.busy()) return;
-    if (note) this.#adopt(note);
-    else this.#show("gone");
+    if (this.#saving || this.#halted || this.#events.busy()) return;
+    if (version === this.#version) {
+      if (this.#state.status === "failed" && !this.#dirty) this.#show("saved");   // what could not be read is gone again
+      return;
+    }
+    if (this.#dirty) return this.#start();
+    let note: Note | null;
+    try {
+      note = await this.#load();
+    } catch (error) {
+      if (!(error instanceof ApiFailure && error.retryable) && !this.#dirty && !this.#saving && !this.#halted) this.#show("failed", messageOf(error));
+      return;   // the next look asks again
+    }
+    if (this.#dirty || this.#saving || this.#halted || this.#events.busy()) return;
+    if (!note) return this.#show("gone");
+    this.#adopt(note);
+    this.#show("saved");
   }
 
   /** Ends a conflict. The text not chosen is kept by the server. */
@@ -87,13 +101,23 @@ export class OpenPage {
   /** Saves after a pause. Half a word of an input method is no text yet, and a conflict now would break it off. */
   #wait(): void {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { if (this.#events.busy()) this.#wait(); else void this.flush(); }, PAUSE_MS);
+    this.#timer = setTimeout(() => { if (this.#events.busy()) this.#wait(); else void this.#start(); }, PAUSE_MS);
   }
+
+  #start(): Promise<void> {
+    clearTimeout(this.#timer);
+    return this.#saving ??= this.#save().finally(() => {
+      this.#saving = null;
+      this.#urgent = false;
+    });
+  }
+
+  get #dirty(): boolean { return this.#text !== this.#saved; }
 
   get #halted(): boolean { return this.#state.status === "conflict" || this.#state.status === "gone"; }
 
   async #save(): Promise<void> {
-    while (this.unsaved || this.#version === null) {
+    while (this.#dirty || this.#version === null) {
       const text = this.#text;
       this.#show("saving");
       try {
@@ -104,10 +128,14 @@ export class OpenPage {
           const theirs = await this.#load();
           if (theirs && splitFormat(theirs.text).body === text) this.#keep(theirs, text);   // an earlier save of ours whose answer got lost
           // Typed since: the server has to refuse, and so keep, this too.
-          else if (this.#text === text) return this.#show("conflict", null, theirs);
+          else if (this.#text === text && (this.#urgent || !this.#events.busy())) return this.#show("conflict", null, theirs);
         } catch (failure) {
           return this.#show("failed", messageOf(failure));
         }
+      }
+      if (this.#dirty && !this.#urgent) {   // typed since: that has its own pause
+        this.#wait();
+        return this.#show("waiting");
       }
     }
     this.#show("saved");

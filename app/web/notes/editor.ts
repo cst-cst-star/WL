@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirr
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { diff } from "@codemirror/merge";
-import { EditorState, StateEffect, StateField, Transaction, type Line } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField, Transaction, type Line } from "@codemirror/state";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
@@ -15,6 +15,9 @@ const LOOK = HighlightStyle.define([
 ]);
 
 const PARSE_MS = 100;
+/** Only a file whose line ends are mixed still has "\r" in its text. There they must stay where they are. */
+const lineEnds = new Compartment();
+const lineEndsOf = (text: string) => text.includes("\r") ? EditorState.lineSeparator.of("\n") : [];
 
 /** Whether the learner is elsewhere: choosing what to put into the page. */
 export const awayFrom = StateEffect.define<boolean>();
@@ -46,8 +49,7 @@ const marked = EditorView.decorations.compute([place, "doc", "selection"], (stat
 /** `onSelect` is told the words marked in the page, "" when there are none. */
 export function noteState(text: string, onChange: (text: string) => void, onSelect?: (text: string) => void): EditorState {
   return EditorState.create({ doc: text, extensions: [
-    // Only a file whose line ends are mixed still has "\r" in its text. Here they must stay where they are.
-    text.includes("\r") ? EditorState.lineSeparator.of("\n") : [],
+    lineEnds.of(lineEndsOf(text)),
     history(), keymap.of([...markdownKeymap, ...defaultKeymap, ...historyKeymap]),
     markdown({ base: markdownLanguage, addKeymap: false, completeHTMLTags: false }), syntaxHighlighting(LOOK), EditorView.lineWrapping,
     place, marked, EditorView.focusChangeEffect.of((_state, focusing) => awayFrom.of(!focusing)),
@@ -61,6 +63,7 @@ export function noteState(text: string, onChange: (text: string) => void, onSele
 
 /** Brings the editor to `text` by changing only what differs, so that the cursor stays with the words it was at. */
 export function mergeIn(view: EditorView, text: string): void {
+  if (text.includes("\r")) view.dispatch({ effects: lineEnds.reconfigure(lineEndsOf(text)) });
   const old = view.state.doc.toString();
   const changes = diff(old, text, { scanLimit: 500 }).map(({ fromA, toA, fromB, toB }) => ({ from: fromA, to: toA, insert: view.state.toText(text.slice(fromB, toB)) }));
   view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });

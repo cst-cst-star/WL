@@ -16,29 +16,35 @@ export type PageHandle = {
   /** Puts a passage at the place the learner has chosen. False during a conflict: neither text is the page then. */
   insert(passage: string): boolean;
 };
-/** `pages` is a new array after every look at the server. `shown`: this is the page in view. `onRecord` puts a passage into another page. */
-type Props = { api: Api; bookId: string; name: string; pages: NoteInfo[] | null; shown: boolean; onGone: () => void; onRecord: (page: string, passage: string) => Promise<void>; ref: Ref<PageHandle> };
+/**
+ * `pages` is a new array after every look at the server. `shown`: this is the page in view. `onRecord` puts a passage into another page.
+ * `onRead` is told why the page could not be read, and null when it is read again.
+ */
+type Props = { api: Api; bookId: string; name: string; pages: NoteInfo[] | null; shown: boolean; onGone: () => void; onRead: (problem: unknown) => void; onRecord: (page: string, passage: string) => Promise<void>; ref: Ref<PageHandle> };
 
 /** One open page. It stays alive while another one is in view, and so keeps its cursor and what can be undone. */
 export function NotePage(props: Props) {
-  const { api, bookId, name, onGone, shown } = props;
+  const { api, bookId, name, onGone, onRead, shown } = props;
   const [note, setNote] = useState<Note | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [round, setRound] = useState(0);
-  const opened = useRef({ name, onGone });   // a page renamed later is still the same page
+  const opened = useRef({ name, onGone, onRead });   // a page renamed later is still the same page
   useEffect(() => {
     let current = true;
     api.note(bookId, opened.current.name).then((found) => { if (current) setNote(found); }, (error: unknown) => {
       if (!current) return;
       if (error instanceof ApiFailure && error.code === "note_missing") opened.current.onGone();
-      else setProblem(messageOf(error));
+      else {
+        setProblem(messageOf(error));
+        opened.current.onRead(error);
+      }
     });
     return () => { current = false; };
   }, [api, bookId, round]);
 
   if (note) return <Editing {...props} note={note} />;
   return <div className="note" hidden={!shown}>{problem
-    ? <p role="alert" className="problem">{problem} <button type="button" onClick={() => { setProblem(null); setRound((n) => n + 1); }}>重新读取</button></p>
+    ? <p role="alert" className="problem">{problem} <button type="button" onClick={() => { setProblem(null); onRead(null); setRound((n) => n + 1); }}>重新读取</button></p>
     : <p className="hint">正在读取笔记</p>}</div>;
 }
 
@@ -59,9 +65,7 @@ function Editing({ api, bookId, name, pages, shown, onGone, onRecord, ref, note 
     const open: OpenPage = new OpenPage(api, bookId, note, {
       onState: (now) => { if (now.status === "gone") gone.current(); else setState({ ...now, mine: open.text }); },
       onText: (body) => {
-        // How an editor treats "\r" is settled when it is made.
-        if (body.includes("\r")) view.setState(noteState(body, edited, setWords));
-        else mergeIn(view, body);
+        mergeIn(view, body);
         setPreview((shownNow) => shownNow && { text: body, files: open.files });
       },
       busy: () => view.composing,

@@ -198,7 +198,10 @@ export class StudyService {
       this.#publish(thread.id, { type: "message", message: this.#current(this.#deps.store.message(messageId)) });
     };
     const request = this.#requestOf(running, {
-      step: (step) => report({ steps: [...running.now.steps, step] }),
+      step: (step) => {
+        report({ steps: [...running.now.steps, step] });
+        if (step.kind === "write" && step.change) this.#save(running);   // the file has changed already: a crash must not part it from the way back
+      },
       file: (file) => report({ files: withFile(running.now.files, file) }),
     });
     try {

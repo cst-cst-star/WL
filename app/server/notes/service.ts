@@ -88,7 +88,8 @@ export class NotesService {
 const pagesIn = (space: Workspace) => space.list().filter(({ name }) => isNote(name)).map(({ name }) => ({ page: notePage(name), file: name }));
 
 function fileOf(space: Workspace, page: string): string {
-  const found = pagesIn(space).find((known) => known.page === page);
+  const pages = pagesIn(space);
+  const found = pages.find((known) => known.page === page) ?? pages.find((known) => samePage(known.page, page));
   if (!found) throw missing();
   return found.file;
 }

@@ -280,3 +280,13 @@ test("there is one page for a name, however its case or ending is written", () =
   expect(workspace.list().map(({ name }) => name)).toEqual(["notes/ARP.md"]);
   expect(workspace.read("notes/ARP.md")).toBe("一");
 });
+
+test("a page that is gone since it was read is not made again by mistake", () => {
+  const { run, workspace } = setup();
+  workspace.save("notes/ARP.md", "一");
+  run("read_file", { name: "notes/ARP.md" });
+  workspace.rename("notes/ARP.md", "notes/TCP.md");
+  expect(run("write_file", { name: "notes/arp.md", content: "二" })).toMatchObject({ failed: true, text: expect.stringMatching(/removed or renamed/) as string });
+  expect(workspace.list().map(({ name }) => name)).toEqual(["notes/TCP.md"]);
+  expect(run("write_file", { name: "notes/ARP.md", content: "二" })).toMatchObject({ failed: false });   // now it means to
+});
