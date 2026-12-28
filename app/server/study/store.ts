@@ -14,7 +14,6 @@ const THREADS = `SELECT t.id, t.section_id AS sectionId, t.kind, t.message_id AS
 const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role, m.text, m.status, m.error, m.citations, m.steps, m.sources, m.files, m.usage, m.quoted_id AS quotedId, m.quote, ${SELECTION}
   FROM messages m LEFT JOIN selections s ON s.id = m.selection_id`;
 const PNG_URL = "data:image/png;base64,";
-const Viewed = z.object({ page: z.number().nullable(), note: z.string().nullable() });
 const PickedRow = z.object({ page: z.number(), text: z.string(), hasImage: z.number() });
 
 type Row = Record<string, unknown>;
@@ -91,9 +90,14 @@ export class StudyStore {
     return ids;
   }
 
-  /** The page of the book and the note that were in view when a question was asked. */
-  viewed(messageId: string): { page: number | null; note: string | null } {
-    return Viewed.parse({ ...(this.#db.prepare("SELECT page, open_note AS note FROM messages WHERE id = ?").get(messageId) ?? { page: null, note: null }) });
+  /** The page of the book that was in view when a question was asked. */
+  viewedPage(messageId: string): number | null {
+    return z.number().nullable().parse(this.#db.prepare("SELECT page FROM messages WHERE id = ?").get(messageId)?.page ?? null);
+  }
+
+  /** The page of notes that was open then. */
+  openNote(messageId: string): string | null {
+    return z.string().nullable().parse(this.#db.prepare("SELECT open_note FROM messages WHERE id = ?").get(messageId)?.open_note ?? null);
   }
 
   update(messageId: string, { text, status, error, citations, steps, sources, files, usage }: Ending): void {

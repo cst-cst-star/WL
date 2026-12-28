@@ -226,7 +226,7 @@ test("a passage from the book says which page it is from, and opens the notes", 
   fireEvent.click(screen.getByRole("button", { name: "记到笔记" }));
   await waitFor(() => expect(textIn(editorIn())).toBe("> ARP 用于解析。\n> （《书》第 1 页）\n\n"));
   expect([...kept.keys()]).toEqual(["书"]);
-  expect(screen.queryByText(/选中了第 1 页的内容/)).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/选中了第 1 页的内容/)).toBeNull());
 });
 
 test("the width chosen before there were notes still holds", async () => {

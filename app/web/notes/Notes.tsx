@@ -47,6 +47,12 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   const handles = useRef(new Map<number, PageHandle>());
   /** Passages for pages that are still being read. */
   const waiting = useRef(new Map<number, Waiting[]>());
+  /** Everything that is on its way into a page, from the click on. */
+  const recording = useRef(new Set<Promise<void>>());
+  const track = async (work: Promise<void>) => {
+    recording.current.add(work);
+    try { await work; } finally { recording.current.delete(work); }
+  };
   /** Pages that could not be read, and why. */
   const unread = useRef(new Map<number, unknown>());
   const giveUp = (id: number, why: unknown) => {
@@ -64,7 +70,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   useEffect(() => {
     const onLeave = (event: BeforeUnloadEvent) => {
       const unsaved = [...handles.current.values()].filter((page) => page.unsaved());
-      if (!unsaved.length && !waiting.current.size) return;
+      if (!unsaved.length && !recording.current.size) return;
       unsaved.forEach((page) => void page.flush());
       event.preventDefault();
     };
@@ -103,18 +109,12 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
   };
   useImperativeHandle(ref, () => ({
     compare: (change, what) => setCompared({ change, what }),
-    record: async (passage, fallbackPage) => {
+    record: (passage, fallbackPage) => {
       setCompared(null);
-      if (inView) await put(inView.id, passage);
-      else await recordIn(fallbackPage, passage);
+      return track(inView ? put(inView.id, passage) : recordIn(fallbackPage, passage));
     },
     flush: async () => {
-      const passages = [...waiting.current.values()].flat();
-      await Promise.allSettled(passages.map((one) => new Promise<void>((settled) => {
-        const { done, failed } = one;
-        one.done = () => { done(); settled(); };
-        one.failed = (why) => { failed(why); settled(); };
-      })));
+      await Promise.allSettled(recording.current);
       const open = [...handles.current];
       const saved = await Promise.all(open.map(([, page]) => page.flush()));
       const left = open.find((_, i) => !saved[i]);
@@ -208,7 +208,7 @@ export function Notes({ api, bookId, shown, pages, problem: listProblem = null, 
         </div>
       )}
       {tabs.map(({ id, name }) => (
-        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active && !compared} onGone={() => drop(id)} onRecord={recordIn}
+        <NotePage key={id} api={api} bookId={bookId} name={name} pages={pages} shown={shown && id === active && !compared} onGone={() => drop(id)} onRecord={(page, passage) => track(recordIn(page, passage))}
           onRead={(problem) => {
             if (problem === null) return void unread.current.delete(id);
             unread.current.set(id, problem);

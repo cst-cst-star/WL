@@ -37,7 +37,7 @@ test("an older database keeps its conversations and gains the setting", () => {
     { text: "地址解析协议（p.2）。", status: "done", citations: [{ ref: "b1", page: 2 }], steps: [], usage: null },
   ]);
   expect(store.thread("side").origin).toEqual({ messageId: "a", quote: "地址解析" });
-  expect(store.viewed("q")).toEqual({ page: null, note: null });
+  expect([store.viewedPage("q"), store.openNote("q")]).toEqual([null, null]);
   expect(store.setting("b")).toEqual({ text: PRESET, webSearch: true });
 });
 
@@ -60,7 +60,7 @@ test("steps, sources, files and usage come back as they were stored, and so does
   };
   store.update(assistantMessageId, ending);
   expect(store.message(assistantMessageId)).toMatchObject(ending);
-  expect(store.viewed(userMessageId)).toEqual({ page: 7, note: "ARP" });
+  expect([store.viewedPage(userMessageId), store.openNote(userMessageId)]).toEqual([7, "ARP"]);
 });
 
 test("past conversations are listed in the order they began, without the ones never asked", () => {
@@ -84,5 +84,5 @@ test("a database of version 7 keeps what its messages were about", () => {
   old.close();
   const store = open(file);
   expect(store.messages("main")).toMatchObject([{ text: "答", steps: [{ kind: "write", name: "arp.html", failed: false }] }, { text: "问", quote: { messageId: "a", quote: "答" } }]);
-  expect(store.viewed("q")).toEqual({ page: 7, note: null });
+  expect([store.viewedPage("q"), store.openNote("q")]).toEqual([7, null]);
 });

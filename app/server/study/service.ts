@@ -257,7 +257,7 @@ export class StudyService {
     const picked = (selection: NonNullable<Message["selection"]>) => store.picked(selection.id, selection.id === pictured?.id);
     const past = ({ role, text, selection, quote }: Message): PastTurn => ({ role, text, picked: selection && picked(selection), quote: quote?.quote ?? null });
     const tools = toolbox({
-      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, ...store.viewed(question.id) },
+      book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id), note: store.openNote(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
       ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
         title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.id !== messageId && message.text.trim()),

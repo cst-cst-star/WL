@@ -25,14 +25,15 @@ function setup(pages: Record<string, string> = {}, files = [] as { name: string;
     return <Notes ref={ref} api={api} bookId="b" shown={!hidden} pages={listed} onChanged={refresh} onOpen={onOpen} onHide={() => setHidden(true)} />;
   }
   render(<Panel />);
-  /** Not awaited inside `act`, which holds back the page this waits for. */
+  /** Not awaited inside `act`, which would hold back the page this waits for, and must not overlap with another one. */
   const record = async (passage: string, page: string) => {
     let recording: Promise<void> | undefined;
     act(() => { hide(false); });
-    await act(async () => { recording = handle()?.record(passage, page); recording?.catch(() => undefined); await Promise.resolve(); });
+    act(() => { recording = handle()?.record(passage, page); });
     await recording;
   };
-  return { ...server, onOpen, record, hide: (now: boolean) => act(() => hide(now)) };
+  const flush = () => handle()?.flush() ?? Promise.resolve(false);
+  return { ...server, onOpen, record, flush, hide: (now: boolean) => act(() => hide(now)) };
 }
 const click = (name: string | RegExp, place = screen as Pick<typeof screen, "getByRole">) => act(async () => { fireEvent.click(place.getByRole("button", { name })); await Promise.resolve(); });
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -286,4 +287,25 @@ test("a passage counts as recorded only once it is in the page", async () => {
   arrive();
   await recording;
   expect(textIn(editorIn())).toBe("一\n\n> 引用\n\n");
+});
+
+test("leaving waits for a passage whose page is still being made", async () => {
+  const { api, record, flush } = setup();
+  await screen.findByText(/还没有笔记/);
+  const save = api.saveNote.getMockImplementation()!;
+  let arrive: () => void = () => undefined;
+  api.saveNote.mockImplementationOnce(async (...args) => { await new Promise<void>((resolve) => { arrive = resolve; }); return save(...args); });
+  const recording = record("> 引用", "ARP");
+  await pass(10);
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  let left = false;
+  const going = flush().then((saved) => { left = true; return saved; });
+  await pass(10);
+  expect(left).toBe(false);
+  arrive();
+  await recording;
+  expect(await going).toBe(true);
+  expect(api.saveNote).toHaveBeenLastCalledWith("b", "ARP", expect.objectContaining({ text: "> 引用\n\n" }));
 });

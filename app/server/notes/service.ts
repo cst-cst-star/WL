@@ -26,7 +26,7 @@ export class NotesService {
 
   read(bookId: string, page: string): Note {
     const space = this.#space(bookId);
-    return this.#note(space, page, fileOf(space, page));
+    return this.#note(space, fileOf(space, page));
   }
 
   save(bookId: string, page: string, { text, base }: SaveNote): Note {
@@ -34,9 +34,9 @@ export class NotesService {
     if (base === null) {
       const file = freeFile(space, page);
       space.save(file, text);
-      return this.#note(space, page, file);
+      return this.#note(space, file);
     }
-    const file = pagesIn(space).find((known) => known.page === page)?.file;
+    const file = findFile(space, page);
     // Read whole, so that a file which could not be kept is never replaced.
     if (!file || space.current(file)?.version !== base) {
       space.keep(text);   // whichever text the learner chooses, the other one is not lost
@@ -44,7 +44,7 @@ export class NotesService {
       throw changed();
     }
     space.save(file, text);
-    return this.#note(space, page, file);
+    return this.#note(space, file);
   }
 
   rename(bookId: string, page: string, to: string): NoteInfo {
@@ -78,20 +78,24 @@ export class NotesService {
 
   #space(bookId: string): Workspace { return this.#deps.workspaces.of(this.#deps.library.getBook(bookId).id); }
 
-  #note(space: Workspace, page: string, file: string): Note {
+  #note(space: Workspace, file: string): Note {
     const now = space.current(file);
     if (!now) throw missing();
-    return { name: page, version: now.version, text: now.text, files: filesIn(now.text).flatMap((name) => space.freeze(name) ?? []) };
+    return { name: notePage(file), version: now.version, text: now.text, files: filesIn(now.text).flatMap((name) => space.freeze(name) ?? []) };
   }
 }
 
 const pagesIn = (space: Workspace) => space.list().filter(({ name }) => isNote(name)).map(({ name }) => ({ page: notePage(name), file: name }));
 
-function fileOf(space: Workspace, page: string): string {
+function findFile(space: Workspace, page: string): string | undefined {
   const pages = pagesIn(space);
-  const found = pages.find((known) => known.page === page) ?? pages.find((known) => samePage(known.page, page));
+  return (pages.find((known) => known.page === page) ?? pages.find((known) => samePage(known.page, page)))?.file;
+}
+
+function fileOf(space: Workspace, page: string): string {
+  const found = findFile(space, page);
   if (!found) throw missing();
-  return found.file;
+  return found;
 }
 
 /** The file for a new name. Folders are written with "/" alone, so that a page has one name. */

@@ -254,3 +254,19 @@ test("a changed page that cannot be read says so instead of passing for saved, u
   await page.seen(version);
   expect([state()?.status, shown]).toEqual(["saved", ["AI 写的"]]);
 });
+
+test("nothing is saved during a conflict, also when a pause was running as it came to light", async () => {
+  const { page, api, sent, write, state } = setup();
+  const save = api.saveNote.getMockImplementation()!;
+  let arrive: () => void = () => undefined;
+  api.saveNote.mockImplementationOnce(async (...args) => { await new Promise<void>((resolve) => { arrive = resolve; }); return save(...args); });
+  page.edited("一二");
+  await second();
+  page.edited("一二三");
+  page.edited("一二");
+  write("AI 写的");
+  arrive();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(state()?.status).toBe("conflict");
+  expect(sent).toHaveLength(1);
+});

@@ -127,7 +127,8 @@ test("a page is found however the case of its name is written", () => {
   const { notes } = setup();
   const { version } = notes.save("b", "ARP", { text: "一", base: null });
   notes.rename("b", "ARP", "arp");
-  expect(notes.read("b", "ARP").version).toBe(version);
+  expect(notes.read("b", "ARP")).toMatchObject({ name: "arp", version });
+  expect(notes.save("b", "ARP", { text: "一", base: version }).version).toBe(version);
   notes.undo("b", "ARP", { before: null, after: version });
   expect(notes.list("b")).toEqual([]);
 });

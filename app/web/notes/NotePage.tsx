@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { EditorView } from "@codemirror/view";
 import type { FileRef, Note, NoteInfo } from "../../shared/contracts.ts";
+import { samePage } from "../../shared/notes.ts";
 import { splitFormat } from "../../shared/text-format.ts";
 import { ApiFailure, messageOf, type Api } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
@@ -98,7 +99,7 @@ function Editing({ api, bookId, name, pages, shown, onGone, onRecord, ref, note 
     },
   }), [flush, conflict]);
 
-  useEffect(() => { if (pages) void page.current?.seen(pages.find((known) => known.name === name)?.version ?? null); }, [pages, name]);
+  useEffect(() => { if (pages) void page.current?.seen((pages.find((known) => known.name === name) ?? pages.find((known) => samePage(known.name, name)))?.version ?? null); }, [pages, name]);
   useEffect(() => { if (!shown) void flush(); }, [shown, flush]);
   useEffect(() => {
     const onHidden = () => { if (document.visibilityState === "hidden") void flush(); };
@@ -110,7 +111,7 @@ function Editing({ api, bookId, name, pages, shown, onGone, onRecord, ref, note 
     await flush();   // the server finds the files a page shows when it is saved
     if (page.current) setPreview({ text: page.current.text, files: page.current.files });
   };
-  const others = pages?.filter((known) => known.name !== name) ?? [];
+  const others = pages?.filter((known) => !samePage(known.name, name)) ?? [];
   return (
     <div className="note" hidden={!shown}>
       <div className="note-bar">

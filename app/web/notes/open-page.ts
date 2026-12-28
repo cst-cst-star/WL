@@ -106,6 +106,7 @@ export class OpenPage {
 
   #start(): Promise<void> {
     clearTimeout(this.#timer);
+    if (this.#halted) return Promise.resolve();
     return this.#saving ??= this.#save().finally(() => {
       this.#saving = null;
       this.#urgent = false;
