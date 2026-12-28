@@ -1,0 +1,106 @@
+import { filesIn } from "../../shared/files.ts";
+import type { Note, NoteChange, NoteInfo, SaveNote } from "../../shared/contracts.ts";
+import { isNote, noteFile, notePage } from "../../shared/notes.ts";
+import { isSafeName, type Workspace, type Workspaces } from "../adapters/workspace.ts";
+import { WlError } from "../errors.ts";
+import type { LibraryStore } from "../library/store.ts";
+
+type Deps = { library: Pick<LibraryStore, "getBook">; workspaces: Pick<Workspaces, "of" | "version"> };
+
+/**
+ * The learner's side of the notes. The AI changes the same files through its own tools, so every change here names the
+ * version it was made from. Checking and writing happen in one go: nothing else can run in between.
+ */
+export class NotesService {
+  readonly #deps: Deps;
+
+  constructor(deps: Deps) { this.#deps = deps; }
+
+  list(bookId: string): NoteInfo[] {
+    const space = this.#space(bookId);
+    return pagesIn(space).flatMap(({ page, file }) => {
+      const version = space.versionOf(file);
+      return version ? [{ name: page, version }] : [];
+    });
+  }
+
+  read(bookId: string, page: string): Note {
+    const space = this.#space(bookId);
+    return this.#note(space, page, fileOf(space, page));
+  }
+
+  save(bookId: string, page: string, { text, base }: SaveNote): Note {
+    const space = this.#space(bookId);
+    if (base === null) {
+      const file = freeFile(space, page);
+      space.save(file, text);
+      return this.#note(space, page, file);
+    }
+    const file = pagesIn(space).find((known) => known.page === page)?.file;
+    if (!file || space.versionOf(file) !== base) {
+      space.keep(text);   // whichever text the learner chooses, the other one is not lost
+      throw changed();
+    }
+    space.save(file, text);
+    return this.#note(space, page, file);
+  }
+
+  rename(bookId: string, page: string, to: string): NoteInfo {
+    const space = this.#space(bookId);
+    const from = fileOf(space, page);
+    const file = freeFile(space, to, from);
+    space.rename(from, file);
+    const version = space.versionOf(file);
+    if (!version) throw missing();
+    return { name: to, version };
+  }
+
+  remove(bookId: string, page: string): void {
+    const space = this.#space(bookId);
+    const file = fileOf(space, page);
+    space.freeze(file);
+    space.remove(file);
+  }
+
+  /** Takes back a change of the AI, but only while the page is still as the change left it. */
+  undo(bookId: string, page: string, { before, after }: NoteChange): void {
+    const space = this.#space(bookId);
+    const file = fileOf(space, page);
+    if (space.versionOf(file) !== after) throw changed();
+    if (before === null) return space.remove(file);
+    const old = this.#deps.workspaces.version(before);
+    if (!old) throw new WlError("data", "not_found", "找不到改之前的内容。");
+    space.save(file, new TextDecoder("utf-8", { ignoreBOM: true }).decode(old));
+  }
+
+  #space(bookId: string): Workspace { return this.#deps.workspaces.of(this.#deps.library.getBook(bookId).id); }
+
+  #note(space: Workspace, page: string, file: string): Note {
+    const now = space.current(file);
+    if (!now) throw missing();
+    return { name: page, version: now.version, text: now.text, files: filesIn(now.text).flatMap((name) => space.freeze(name) ?? []) };
+  }
+}
+
+const pagesIn = (space: Workspace) => space.list().filter(({ name }) => isNote(name)).map(({ name }) => ({ page: notePage(name), file: name }));
+
+function fileOf(space: Workspace, page: string): string {
+  const found = pagesIn(space).find((known) => known.page === page);
+  if (!found) throw missing();
+  return found.file;
+}
+
+/** The file for a new name. Names that differ only in their case are one file on Windows, so they are the same everywhere. */
+function freeFile(space: Workspace, page: string, mine?: string): string {
+  const file = noteFile(page);
+  if (!isSafeName(page) || !isSafeName(file)) {
+    throw new WlError("data", "bad_note_name", "这个页名不能用。不要超过 140 个字，不要用 < > : \" | ? *，也不要以点或空格结尾。");
+  }
+  if (pagesIn(space).some((known) => known.file !== mine && known.page.toLowerCase() === page.toLowerCase())) {
+    throw new WlError("logic", "note_exists", `已经有一页叫“${page}”了，请换个名字。`);
+  }
+  return file;
+}
+
+const missing = () => new WlError("data", "note_missing", "找不到这一页笔记，可能已经改名或删除。");
+const changed = () => new WlError("logic", "note_changed", "这一页刚被改过。");

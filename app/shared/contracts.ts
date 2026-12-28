@@ -104,6 +104,20 @@ export type WebSource = z.infer<typeof WebSource>;
 export const FileRef = z.object({ name: z.string(), version: z.string().regex(/^[0-9a-f]{64}$/) });
 export type FileRef = z.infer<typeof FileRef>;
 
+const Version = FileRef.shape.version;
+/** A page of notes. `name` is the page's, not the file's. */
+export const NoteInfo = z.object({ name: z.string(), version: Version });
+export type NoteInfo = z.infer<typeof NoteInfo>;
+/** `text` is the whole file, its line ends and a mark at its beginning included. `files` are those it shows. */
+export const Note = NoteInfo.extend({ text: z.string(), files: z.array(FileRef) });
+export type Note = z.infer<typeof Note>;
+/** `base` is the version the text was made from; null for a page that is new. */
+export const SaveNote = z.object({ text: z.string(), base: Version.nullable() });
+export type SaveNote = z.infer<typeof SaveNote>;
+/** What one change of the AI did to a page. `before` is null when it made the page. */
+export const NoteChange = z.object({ before: Version.nullable(), after: Version });
+export type NoteChange = z.infer<typeof NoteChange>;
+
 /** Tokens. `input` leaves out what was `cached`. */
 export const Usage = z.object({ input: z.number(), cached: z.number(), output: z.number() });
 export type Usage = z.infer<typeof Usage>;

@@ -11,6 +11,7 @@ import { WlError } from "./errors.ts";
 import { createApp, PORT } from "./http/app.ts";
 import { LibraryStore } from "./library/store.ts";
 import { consoleLog } from "./log.ts";
+import { NotesService } from "./notes/service.ts";
 import { pageParser } from "./parsing/page-parser.ts";
 import { ParseQueue } from "./parsing/queue.ts";
 import { StudyService } from "./study/service.ts";
@@ -34,7 +35,7 @@ function main(): void {
     store: new StudyStore(db, path.join(config.dataDir, "selections")), library, models, log: consoleLog,
     blocks: (bookId, first, last) => queue.blocks(bookId, first, last),
   });
-  const app = createApp({ library, queue, models, study, files: workspaces, log: consoleLog, webDir });
+  const app = createApp({ library, queue, models, study, notes: new NotesService({ library, workspaces }), files: workspaces, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {
     queue.start();   // only now: a second WL that could not take the port must not touch the first one's pages

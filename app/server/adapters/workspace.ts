@@ -1,4 +1,4 @@
-/** The only place the AI can change: one folder per book. Nothing else in WL reads or writes there. */
+/** The only place the AI can change: one folder per book. The learner's notes lie in it too. */
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,7 +19,19 @@ export interface Workspace {
   write(name: string, content: string): FileRef;
   /** The file as it is now, kept for good. Null when there is no such file. */
   freeze(name: string): FileRef | null;
+  /** The file as it is now, down to the mark some files begin with. Null when there is none. */
+  current(name: string): { name: string; version: string; text: string } | null;
+  /** The version a file has now, without keeping it. Null when there is none, or it is too large. */
+  versionOf(name: string): string | null;
+  /** Like write, but the new text is not kept as a version. Returns the version it would be. */
+  save(name: string, content: string): string;
+  /** Keeps a text that is in no file. */
+  keep(content: string): string;
+  rename(from: string, to: string): void;
+  remove(name: string): void;
 }
+/** Whether a name can be used for a file on every system. */
+export const isSafeName = (name: string): boolean => name.length <= MAX_NAME && name.split(/[/\\]/).every((part) => part && part !== ".." && !UNSAFE.test(part));
 
 export class Workspaces {
   readonly #root: string;
@@ -38,7 +50,7 @@ export class Workspaces {
   }
 
   #keep(content: Buffer): string {
-    const version = createHash("sha256").update(content).digest("hex");
+    const version = hashOf(content);
     const file = path.join(this.#versions, version);
     if (!fs.existsSync(file)) {
       fs.mkdirSync(this.#versions, { recursive: true });
@@ -77,11 +89,55 @@ class Folder implements Workspace {
     try {
       return new TextDecoder("utf-8", { fatal: true }).decode(content);
     } catch (cause) {
-      throw new WlError("data", "file_not_text", `这个文件不是文字：${name}`, { cause });
+      throw notText(name, cause);
     }
   }
 
+  current(name: string) {
+    const at = this.#locate(name);
+    if (sizeOf(at.file) > MAX_BYTES) throw tooLarge();
+    const content = contentOf(at.file);
+    if (!content) return null;
+    try {
+      return { name: at.name, version: hashOf(content), text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content) };
+    } catch (cause) {
+      throw notText(name, cause);
+    }
+  }
+
+  versionOf(name: string): string | null {
+    const at = this.#exists(name);
+    const content = at && sizeOf(at.file) <= MAX_BYTES ? contentOf(at.file) : null;
+    return content && hashOf(content);
+  }
+
   write(name: string, content: string): FileRef {
+    return this.#put(name, content, (at, bytes) => ({ name: at, version: this.#keep(bytes) }));
+  }
+
+  save(name: string, content: string): string { return this.#put(name, content, (_at, bytes) => hashOf(bytes)); }
+
+  keep(content: string): string {
+    const bytes = Buffer.from(content);
+    if (bytes.length > MAX_BYTES) throw tooLarge();
+    return saving(() => this.#keep(bytes), "再试一次");
+  }
+
+  rename(from: string, to: string): void {
+    const source = this.#locate(from).file;
+    const target = this.#locate(to).file;
+    saving(() => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.renameSync(source, target);
+    }, "再试一次");
+  }
+
+  remove(name: string): void {
+    const { file } = this.#locate(name);
+    saving(() => fs.rmSync(file, { force: true }), "再试一次");
+  }
+
+  #put<T>(name: string, content: string, then: (name: string, bytes: Buffer) => T): T {
     const at = this.#locate(name);
     const bytes = Buffer.from(content);
     if (bytes.length > MAX_BYTES) throw tooLarge();
@@ -96,7 +152,7 @@ class Folder implements Workspace {
       } finally {
         fs.rmSync(partial, { force: true });
       }
-      return { name: at.name, version: this.#keep(bytes) };
+      return then(at.name, bytes);
     }, "再试一次");
   }
 
@@ -126,7 +182,7 @@ class Folder implements Workspace {
   /** Where a name leads. Anything that could lie outside the folder is refused, links included. */
   #locate(name: string): { name: string; file: string } {
     const parts = name.replace(/^\.[/\\]/, "").split(/[/\\]/);
-    if (name.length > MAX_NAME || parts.some((part) => !part || part === ".." || UNSAFE.test(part))) throw refused(name);
+    if (!isSafeName(name.replace(/^\.[/\\]/, ""))) throw refused(name);
     this.#refuseLink();
     let file = this.folder;
     for (const [i, part] of parts.entries()) {
@@ -153,4 +209,6 @@ function contentOf(file: string): Buffer | null {
 
 const refused = (name: string) => new WlError("data", "outside_workspace",
   `不能用这个文件名：${JSON.stringify(name.slice(0, 80))}。只能用工作区里的相对路径，例如 arp.html 或 图/arp.html。`);
+const hashOf = (content: Buffer): string => createHash("sha256").update(content).digest("hex");
+const notText = (name: string, cause: unknown) => new WlError("data", "file_not_text", `这个文件不是文字：${name}`, { cause });
 const tooLarge = () => new WlError("data", "file_too_large", "文件超过 2 MB，请写小一些。");
