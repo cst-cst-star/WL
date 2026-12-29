@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Book, Message, Section, Step, StudyEvent } from "../shared/contracts.ts";
 import { ApiFailure, type Api } from "../web/api.ts";
 import { changesOf, stateOf } from "../web/notes/changes.ts";
+import { Drafts } from "../web/drafts.ts";
 import { Workspace } from "../web/Workspace.tsx";
 import { editorIn, fakeNotes, textIn, type } from "./fixtures/notes.ts";
 
@@ -56,7 +57,7 @@ async function setup(old: string | null, now: string, status: Message["status"] 
     threads: () => Promise.resolve({ main: { id: "t", sectionId: "s", kind: "main", origin: null } }),
     events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [answer] }))); return () => {}; },
   } as unknown as Api;
-  render(<Workspace api={api} book={BOOK} onLeave={() => {}} />);
+  render(<Workspace api={api} book={BOOK} drafts={new Drafts()} onLeave={() => {}} />);
   await screen.findByText("改好了");
   return { ...server, versionText, before, after };
 }

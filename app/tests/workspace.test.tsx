@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Book, ParseProgress, Section, StudyEvent } from "../shared/contracts.ts";
 import { ApiFailure, type Api } from "../web/api.ts";
 import type { PdfSource } from "../web/pdf.ts";
+import { Drafts } from "../web/drafts.ts";
 import { Workspace } from "../web/Workspace.tsx";
 import { editorIn, fakeNotes, textIn, type } from "./fixtures/notes.ts";
 
@@ -26,7 +27,7 @@ function setup(change: Partial<ParseProgress> = {}, replace: Partial<Api> = {}) 
     events: (_id: string, listener: (event: StudyEvent) => void) => { queueMicrotask(() => act(() => listener({ type: "snapshot", messages: [] }))); return () => {}; },
     ...replace,
   } as unknown as Api;
-  render(<Workspace api={api} book={BOOK} onLeave={onLeave} />);
+  render(<Workspace api={api} book={BOOK} drafts={new Drafts()} onLeave={onLeave} />);
   return { ...calls, onLeave };
 }
 
@@ -218,6 +219,7 @@ test("a passage from the book says which page it is from, and opens the notes", 
   const blocks = vi.fn<Api["blocks"]>(() => Promise.resolve([{ id: "x", bookId: "b", page: 1, order: 0, type: "text", text: "ARP 用于解析。", bbox: [0.1, 0.1, 0.5, 0.5], parser: "p" }]));
   setup({}, { ...api, blocks });
   const page = await screen.findByRole("group", { name: "第 1 页" });
+  await waitFor(() => expect(page.querySelector(".block")).toBeTruthy());   // the words of the page have come
   const at = (x: number, y: number) => ({ clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true });
   fireEvent.pointerDown(page, at(50, 50));
   fireEvent.pointerMove(page, at(700, 700));
@@ -233,4 +235,23 @@ test("the width chosen before there were notes still holds", async () => {
   localStorage.setItem("wl:split", "40");
   setup();
   expect((await screen.findByRole("separator", { name: "调整两栏宽度" })).getAttribute("aria-valuenow")).toBe("40");
+});
+
+test("the questions of the open section can be shown and hidden, also from the contents", async () => {
+  const row = { threadId: "t", kind: "main", messageId: "q", order: 1, text: "怎么工作", about: null, from: null, answers: [], followUps: 0, status: "done" } as const;
+  setup({}, { questions: () => Promise.resolve([{ ...row, answers: [] }]) });
+  const button = await screen.findByRole<HTMLButtonElement>("button", { name: "问题" });
+  expect(button.disabled).toBe(true);   // no section is open
+  fireEvent.click(await screen.findByRole("button", { name: /4\.2 寻址方式/ }));
+  await screen.findByLabelText("你的问题");
+  expect(screen.queryByRole("tree")).toBeNull();
+  fireEvent.click(button);
+  await screen.findByRole("tree", { name: "4.2 寻址方式的问题" });
+  fireEvent.click(screen.getByRole("button", { name: "目录" }));
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button);
+  expect(screen.queryByRole("navigation", { name: "目录" })).toBeNull();
+  await screen.findByRole("tree");
+  fireEvent.click(button);
+  expect(screen.queryByRole("tree")).toBeNull();
 });

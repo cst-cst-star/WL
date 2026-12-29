@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { BookSetting, Message, SelectionInfo, Thread, type Quote, type SelectionInput } from "../../shared/contracts.ts";
+import { BookSetting, Message, QuestionRow, SelectionInfo, Thread, type Quote, type SelectionInput } from "../../shared/contracts.ts";
 import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 import type { Picked } from "../tutor/request.ts";
@@ -15,6 +15,10 @@ const MESSAGES = `SELECT m.id, m.thread_id AS threadId, m.ord AS "order", m.role
   FROM messages m LEFT JOIN selections s ON s.id = m.selection_id`;
 const PNG_URL = "data:image/png;base64,";
 const PickedRow = z.object({ page: z.number(), text: z.string(), hasImage: z.number() });
+
+/** `about` and `from` of a side question belong to all of its messages. */
+const QuestionPart = Message.pick({ id: true, threadId: true, role: true, text: true, status: true }).extend(QuestionRow.pick({ kind: true, order: true, about: true, from: true }).shape);
+type QuestionPart = z.infer<typeof QuestionPart>;
 
 type Row = Record<string, unknown>;
 type Ending = Pick<Message, "text" | "status" | "error" | "citations" | "steps" | "sources" | "files" | "usage">;
@@ -78,14 +82,24 @@ export class StudyStore {
     return toMessage(row);
   }
 
+  /** Every message of a section in the order of asking, without the answers' texts. */
+  questionParts(sectionId: string): QuestionPart[] {
+    return this.#db.prepare(`SELECT m.id, m.thread_id AS threadId, t.kind, m.role, m.status, m.asked AS "order", CASE m.role WHEN 'user' THEN m.text ELSE '' END AS text,
+        t.message_id AS "from", COALESCE(t.quote, m.quote) AS quote, s.page, s.text AS picked
+      FROM messages m JOIN threads t ON t.id = m.thread_id LEFT JOIN selections s ON s.id = COALESCE(t.selection_id, m.selection_id)
+      WHERE t.section_id = ? ORDER BY m.asked`).all(sectionId).map(({ quote, page, picked, ...row }) =>
+      QuestionPart.parse({ ...row, about: quote !== null ? { quote } : page !== null ? { page, text: picked } : null }));
+  }
+
   /** Stores a question together with the empty answer that is about to be written. */
   addQuestion(threadId: string, text: string, selectionId: string | null, quote: Quote | null, page: number | null, note: string | null): { userMessageId: string; assistantMessageId: string } {
     const ids = { userMessageId: randomUUID(), assistantMessageId: randomUUID() };
     write(() => transaction(this.#db, () => {
       const next = Number(this.#db.prepare("SELECT COALESCE(MAX(ord) + 1, 0) AS next FROM messages WHERE thread_id = ?").get(threadId)?.next);
-      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, open_note, quoted_id, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, note, quote?.messageId ?? null, quote?.quote ?? null);
-      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null, null);
+      const insert = this.#db.prepare("INSERT INTO messages (id, thread_id, ord, role, text, selection_id, status, page, open_note, quoted_id, quote, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const asked = Number(this.#db.prepare("SELECT COALESCE(MAX(asked) + 1, 1) AS next FROM messages").get()?.next);
+      insert.run(ids.userMessageId, threadId, next, "user", text, selectionId, "done", page, note, quote?.messageId ?? null, quote?.quote ?? null, asked);
+      insert.run(ids.assistantMessageId, threadId, next + 1, "assistant", "", null, "streaming", null, null, null, null, asked + 1);
     }));
     return ids;
   }

@@ -2,10 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Message, Section, SelectionInput, StudyEvent, Thread } from "../shared/contracts.ts";
+import type { Message, QuestionRow, Section, SelectionInput, StudyEvent, Thread } from "../shared/contracts.ts";
 import { ApiFailure, type Api, type Attached } from "../web/api.ts";
 import { Chat } from "../web/Chat.tsx";
 import { quoteOf } from "../web/Conversation.tsx";
+import { Drafts } from "../web/drafts.ts";
 import { Markdown } from "../web/Markdown.tsx";
 
 const SECTION: Section = { id: "s", bookId: "b", title: "4.2 寻址方式", level: 1, order: 0, startPage: 2, endPage: 3, source: "outline" };
@@ -16,7 +17,7 @@ const message = (threadId: string, order: number, text: string, over: Partial<Me
   id: `${threadId}-${order}`, threadId, order, role: order % 2 ? "assistant" : "user", text, selection: null, quote: null, status: "done", error: null, citations: [], steps: [], sources: [], files: [], usage: null, ...over,
 });
 
-function setup({ talk = {}, attached = null, ...replace }: { talk?: Record<string, Message[]>; attached?: Attached | null } & Partial<Api> = {}) {
+function setup({ talk = {}, attached = null, rows = [], shown = false, drafts = new Drafts(), ...replace }: { talk?: Record<string, Message[]>; attached?: Attached | null; rows?: QuestionRow[]; shown?: boolean; drafts?: Drafts } & Partial<Api> = {}) {
   const listeners = new Map<string, (event: StudyEvent) => void>();
   const api = {
     threads: vi.fn(() => Promise.resolve({ main: MAIN })),
@@ -26,16 +27,21 @@ function setup({ talk = {}, attached = null, ...replace }: { talk?: Record<strin
       return () => { listeners.delete(id); };
     },
     ask: vi.fn(() => Promise.resolve(undefined)), stop: vi.fn(() => Promise.resolve(undefined)), retryAnswer: vi.fn(() => Promise.resolve(undefined)),
-    openSide: vi.fn(() => Promise.resolve(SIDE)), selectionImageUrl: (id: string) => `/api/selections/${id}/image`,
+    openSide: vi.fn(() => Promise.resolve(SIDE)), questions: vi.fn(() => Promise.resolve(rows)),
+    thread: vi.fn((id: string) => {
+      const { from = null, about = null } = rows.find(({ threadId }) => threadId === id) ?? {};
+      return Promise.resolve<Thread>({ ...SIDE, id, origin: from !== null && about && "quote" in about ? { messageId: from, quote: about.quote } : null });
+    }), selectionImageUrl: (id: string) => `/api/selections/${id}/image`,
     auth: () => Promise.resolve({ connected: false, provider: "openai", model: "m", signingIn: false, problem: null }),
     ...replace,
   };
   const onAttach = vi.fn();
   const onPage = vi.fn();
   const onRecord = vi.fn(() => Promise.resolve(true));
-  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} note="ARP" attached={now} onAttach={onAttach} onPage={onPage} onRecord={onRecord} />;
-  const { rerender } = render(view(attached));
-  return { api, onAttach, onPage, onRecord, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
+  const onQuestions = vi.fn();
+  const view = (now: Attached | null) => <Chat api={api as unknown as Api} section={SECTION} page={7} note="ARP" attached={now} onAttach={onAttach} onPage={onPage} onRecord={onRecord} drafts={drafts} questions={shown} onQuestions={onQuestions} />;
+  const { rerender, unmount } = render(view(attached));
+  return { api, onAttach, onPage, onRecord, onQuestions, drafts, unmount, attach: (now: Attached | null) => rerender(view(now)), tell: (id: string, event: StudyEvent) => act(() => listeners.get(id)?.(event)), listeners };
 }
 const box = () => screen.findByLabelText<HTMLTextAreaElement>("你的问题");
 
@@ -313,28 +319,280 @@ test("a side question lies over the main conversation, which goes on underneath 
   expect(list.scrollTop).toBe(460);
 });
 
-test.each([["the button", "click"], ["Esc", "key"]])("closing with %s stops the answer, and nothing leads back to it", async (_name, way) => {
-  const stop = vi.fn<Api["stop"]>().mockRejectedValue(new ApiFailure("offline", "连不上 WL。", true));
-  setup({ attached: { selection: PICKED }, talk: { side: ANSWERING }, stop });
-  const dialog = await openSide();
-  await within(dialog).findByText("侧面");
-  if (way === "click") await userEvent.click(within(dialog).getByRole("button", { name: "关闭侧问" }));
-  else await userEvent.type(within(dialog).getByLabelText("追问"), "{Escape}");
-  expect(stop).toHaveBeenCalledWith("side");
+const row = (threadId: string, messageId: string, order: number, over: Partial<QuestionRow> = {}): QuestionRow =>
+  ({ threadId, kind: threadId === "main" ? "main" : "side", messageId, order, text: `问${messageId}`, about: null, from: null, answers: [`${threadId}-1`], followUps: 0, status: "done", ...over });
+const DEEP = [row("main", "main-0", 0), row("one", "one-0", 2, { from: "main-1", about: { quote: "一段" } }), row("two", "two-0", 4, { from: "one-1", about: { quote: "第一层" } })];
+const DEEP_TALK = {
+  main: [message("main", 0, "主线问题"), message("main", 1, "主线的一段")],
+  one: [message("one", 0, "问一"), message("one", 1, "第一层的回答")], two: [message("two", 0, "问二"), message("two", 1, "第二层的回答")],
+};
+const inDialog = async () => within(await screen.findByRole("dialog", { name: "侧问" }));
+/** Marks all the words of an answer, as with the mouse. */
+function mark(words: HTMLElement) {
+  getSelection()?.selectAllChildren(words);
+  fireEvent.mouseUp(words);
+}
+
+test.each([["the button", "click"], ["Esc", "key"]])("closing with %s only puts the side question away; what was typed is there again", async (_name, way) => {
+  const { api } = setup({ rows: DEEP, shown: true, talk: { ...DEEP_TALK, one: ANSWERING } });
+  await userEvent.click(await screen.findByText("问one-0"));
+  const dialog = await inDialog();
+  await dialog.findByText("侧面");
+  await userEvent.type(dialog.getByLabelText("追问"), "写了一半");
+  if (way === "click") await userEvent.click(dialog.getByRole("button", { name: "关闭侧问" }));
+  else await userEvent.type(dialog.getByLabelText("追问"), "{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByText("侧面")).toBeNull();
-  expect(screen.queryByRole("button", { name: /侧问记录|全部侧问/ })).toBeNull();
   expect(document.activeElement).toBe(await box());
+  await userEvent.click(screen.getByText("问two-0"));
+  await (await inDialog()).findByText("第二层的回答");
+  expect((await inDialog()).getByLabelText<HTMLTextAreaElement>("追问").value).toBe("");
+  await userEvent.click(screen.getByText("问one-0"));
+  await (await inDialog()).findByText("侧面");
+  const field = (await inDialog()).getByLabelText<HTMLTextAreaElement>("追问");
+  expect(field.value).toBe("写了一半");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(api.stop).not.toHaveBeenCalled();
+  await userEvent.click((await inDialog()).getByRole("button", { name: "停止" }));
+  expect(api.stop).toHaveBeenCalledExactlyOnceWith("one");
 });
 
-test("a second side question takes the place of the first, which is stopped", async () => {
-  const openings = vi.fn<Api["openSide"]>().mockResolvedValueOnce(SIDE).mockResolvedValueOnce({ ...SIDE, id: "side2" });
-  const { api } = setup({ attached: { selection: PICKED }, talk: { side: ANSWERING, side2: [message("side2", 0, "第二个")] }, openSide: openings });
-  await within(await openSide()).findByText("侧面");
+test("leaving the section stops nothing and keeps what was typed", async () => {
+  const drafts = new Drafts();
+  const first = setup({ rows: DEEP, shown: true, talk: DEEP_TALK, drafts });
+  await userEvent.type(await box(), "主线草稿");
+  await userEvent.click(await screen.findByText("问one-0"));
+  await userEvent.type((await inDialog()).getByLabelText("追问"), "侧问草稿");
+  first.unmount();
+  expect(first.api.stop).not.toHaveBeenCalled();
+  setup({ rows: DEEP, shown: true, talk: DEEP_TALK, drafts });
+  expect((await box()).value).toBe("主线草稿");
+  await userEvent.click(await screen.findByText("问one-0"));
+  const field = (await inDialog()).getByLabelText<HTMLTextAreaElement>("追问");
+  expect(field.value).toBe("侧问草稿");
+  await userEvent.type(field, "{Enter}");
+  await waitFor(() => expect(field.value).toBe(""));
+});
+
+test("words that could not be sent are there again, also when the window was closed meanwhile", async () => {
+  let refuse = (_error: Error) => {};
+  setup({ rows: DEEP, shown: true, talk: DEEP_TALK, ask: () => new Promise((_resolve, reject) => { refuse = reject; }) });
+  await userEvent.click(await screen.findByText("问one-0"));
+  await userEvent.type((await inDialog()).getByLabelText("追问"), "再说说{Enter}");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "关闭侧问" }));
+  act(() => refuse(new ApiFailure("offline", "连不上 WL。", true)));
+  await userEvent.click(screen.getByText("问one-0"));
+  const dialog = await inDialog();
+  expect(dialog.getByLabelText<HTMLTextAreaElement>("追问").value).toBe("再说说");
+  expect(dialog.getByText("连不上 WL。")).toBeTruthy();
+});
+
+test("a side question that never got sent gives its words back when it is closed, since no list shows it", async () => {
+  setup({ attached: { selection: PICKED }, ask: () => Promise.reject(new ApiFailure("offline", "连不上 WL。", true)) });
   await openSide();
-  await screen.findByText("第二个");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "关闭侧问" }));
+  expect((await box()).value).toBe("它是什么");
+});
+
+const failing = () => {
+  const refuse = new Map<string, () => void>();
+  const ask = vi.fn<Api["ask"]>((id) => new Promise((_resolve, reject) => { refuse.set(id, () => reject(new ApiFailure("offline", "连不上 WL。", true))); }));
+  const fail = (id: string) => act(async () => { refuse.get(id)?.(); await Promise.resolve(); });
+  return { ask, fail };
+};
+
+test("a side question that fails late does not push away the one chosen since, and its words go back to where they were typed", async () => {
+  const { ask, fail } = failing();
+  setup({ rows: DEEP, shown: true, talk: DEEP_TALK, ask });
+  await userEvent.click(await screen.findByText("问one-0"));
+  mark(await (await inDialog()).findByText("第一层的回答"));
+  await userEvent.type((await inDialog()).getByLabelText("追问"), "它呢");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "再开侧问" }));
+  await userEvent.click(screen.getByText("问two-0"));
+  await (await inDialog()).findByText("第二层的回答");
+  await fail("side");
+  expect((await inDialog()).getByText("第二层的回答")).toBeTruthy();
+  await userEvent.click(screen.getByText("问one-0"));
+  await (await inDialog()).findByText("第一层的回答");
+  expect((await inDialog()).getByLabelText<HTMLTextAreaElement>("追问").value).toBe("它呢");
+});
+
+test.each(["before", "after"])("the words of a side question that never got sent survive leaving the section %s it fails", async (when) => {
+  const { ask, fail } = failing();
+  const drafts = new Drafts();
+  const { unmount } = setup({ ask, drafts });
+  await userEvent.type(await box(), "它是什么");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  if (when === "after") { await fail("side"); await inDialog(); }
+  unmount();
+  if (when === "before") await fail("side");
+  setup({ drafts });
+  expect((await box()).value).toBe("它是什么");
+});
+
+test("the same when it was sent again and the window closed before that failed too", async () => {
+  const { ask, fail } = failing();
+  setup({ ask });
+  await userEvent.type(await box(), "它是什么");
+  await userEvent.click(screen.getByRole("button", { name: "侧问" }));
+  await fail("side");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "发送" }));
+  await userEvent.click((await inDialog()).getByRole("button", { name: "关闭侧问" }));
+  await fail("side");
+  expect((await box()).value).toBe("它是什么");
+  expect(screen.getByText("连不上 WL。")).toBeTruthy();
+});
+
+test("going back up does not stop the answer being written", async () => {
+  const { api } = setup({ rows: DEEP, shown: true, talk: { ...DEEP_TALK, two: [message("two", 0, "问二"), message("two", 1, "还在写", { status: "streaming" })] } });
+  await userEvent.click(await screen.findByText("问two-0"));
+  await (await inDialog()).findByText("还在写");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "返回上一层" }));
+  await (await inDialog()).findByText("第一层的回答");
+  expect(api.stop).not.toHaveBeenCalled();
+});
+
+test("a side question about the answer to a follow-up says so", async () => {
+  const rows = [DEEP[0]!, { ...DEEP[1]!, answers: ["one-1", "one-3"], followUps: 1 }, { ...DEEP[2]!, from: "one-3" }];
+  setup({ rows, shown: true, talk: DEEP_TALK });
+  await userEvent.click(await screen.findByText("问two-0"));
+  expect(await (await inDialog()).findByText("从「问one-0」追问 1 的回答里问的")).toBeTruthy();
+});
+
+test("a side question says where it came from and leads back up, level by level", async () => {
+  setup({ rows: DEEP, shown: true, talk: DEEP_TALK });
+  await userEvent.click(await screen.findByText("问two-0"));
+  await (await inDialog()).findByText("第二层的回答");
+  expect((await inDialog()).getByText(/从「问one-0」的回答/)).toBeTruthy();
+  await userEvent.click((await inDialog()).getByRole("button", { name: "返回上一层" }));
+  await (await inDialog()).findByText("第一层的回答");
+  expect((await inDialog()).getByText(/从「问main-0」的回答/)).toBeTruthy();
+  expect((await inDialog()).queryByRole("button", { name: "返回上一层" })).toBeNull();
+});
+
+test("only the question chosen last is shown", async () => {
+  const arrive = new Map<string, () => void>();
+  setup({ rows: DEEP, shown: true, talk: DEEP_TALK, thread: (id) => new Promise((resolve) => { arrive.set(id, () => resolve({ ...SIDE, id, origin: null })); }) });
+  await userEvent.click(await screen.findByText("问one-0"));
+  await userEvent.click(screen.getByText("问two-0"));
+  await act(async () => { arrive.get("two")?.(); await Promise.resolve(); });
+  await act(async () => { arrive.get("one")?.(); await Promise.resolve(); });
+  await (await inDialog()).findByText("第二层的回答");
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
-  expect(api.stop).toHaveBeenCalledWith("side");
+});
+
+test("a question of the main conversation is scrolled to, and the tree and the window make way", async () => {
+  const { onQuestions } = setup({ rows: DEEP, shown: true, talk: DEEP_TALK });
+  await userEvent.click(await screen.findByText("问one-0"));
+  await inDialog();
+  const asked = screen.getByText("主线问题").closest<HTMLElement>(".asked");
+  const list = asked?.closest<HTMLElement>(".talk");
+  if (!asked || !list) throw new Error("no list");
+  vi.spyOn(asked, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 340, 10, 10));
+  vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 10, 10));
+  list.scrollTop = 500;
+  await userEvent.click(screen.getByText("问main-0"));
+  expect(list.scrollTop).toBe(800);
+  expect(asked.className).toContain("shown");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onQuestions).toHaveBeenCalledWith(false);
+});
+
+test("a question chosen before the conversation has arrived is scrolled to once it has", async () => {
+  const { tell } = setup({ rows: DEEP, shown: true });
+  await userEvent.click(await screen.findByText("问main-0"));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return new DOMRect(0, this.matches("[data-question]") ? 340 : 40, 10, 10); });
+  try {
+    tell("main", { type: "snapshot", messages: DEEP_TALK.main });
+    const list = screen.getByText("主线问题").closest(".talk");
+    expect(list?.scrollTop).toBe(300);
+    tell("main", { type: "delta", messageId: "main-1", text: "又" });
+    expect(list?.scrollTop).toBe(300);   // only once
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test("an answer shows its side questions: one opens at once, several can be chosen from, also in the window", async () => {
+  const more = row("three", "three-0", 6, { from: "main-1" });
+  const { api } = setup({ rows: DEEP, talk: DEEP_TALK });
+  await userEvent.click(await screen.findByRole("button", { name: "侧问 1" }));
+  await (await inDialog()).findByText("第一层的回答");
+  await userEvent.click((await inDialog()).getByRole("button", { name: "侧问 1" }));
+  await (await inDialog()).findByText("第二层的回答");
+  expect((await inDialog()).queryByRole("button", { name: /^侧问 \d/ })).toBeNull();
+  cleanup();
+  setup({ rows: [...DEEP, more], talk: DEEP_TALK });
+  await userEvent.click(await screen.findByRole("button", { name: "侧问 2" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /问three-0/ }));
+  await inDialog();
+  expect(api.stop).not.toHaveBeenCalled();
+});
+
+test("words marked in the window can be followed up, start another side question or go to the notes", async () => {
+  const { api, onRecord } = setup({ rows: DEEP, shown: true, talk: { ...DEEP_TALK, side: [message("side", 0, "新的")] } });
+  await userEvent.click(await screen.findByText("问one-0"));
+  const quote = { messageId: "one-1", quote: "第一层的回答" };
+  mark(await (await inDialog()).findByText("第一层的回答"));
+  await userEvent.click((await inDialog()).getByRole("button", { name: "发送" }));
+  expect(api.ask).toHaveBeenLastCalledWith("one", "解释一下选中的内容", quote, 7, "ARP");
+  await waitFor(() => expect(screen.queryByText("选中了讲解里的一段")).toBeNull());
+  mark((await inDialog()).getByText("第一层的回答"));
+  await userEvent.click((await inDialog()).getByRole("button", { name: "记到笔记" }));
+  expect(onRecord).toHaveBeenLastCalledWith("第一层的回答", "side");
+  mark((await inDialog()).getByText("第一层的回答"));
+  await userEvent.type((await inDialog()).getByLabelText("追问"), "它呢");
+  const looks = vi.mocked(api.questions).mock.calls.length;
+  await userEvent.click((await inDialog()).getByRole("button", { name: "再开侧问" }));
+  expect(api.openSide).toHaveBeenCalledWith("s", quote);
+  await waitFor(() => expect(api.ask).toHaveBeenLastCalledWith("side", "它呢", null, 7, "ARP"));
+  await (await inDialog()).findByText("新的");
+  expect(vi.mocked(api.questions).mock.calls.length).toBeGreaterThan(looks);   // at once, not two seconds later
+});
+
+test("the tree is looked up again while it is shown, and left alone otherwise", async () => {
+  vi.useFakeTimers();
+  try {
+    for (const [shown, times] of [[true, 3], [false, 1]] as const) {
+      const { api } = setup({ rows: DEEP, shown, talk: DEEP_TALK });
+      await act(() => vi.advanceTimersByTimeAsync(0));   // the section has been read, and the first look is made
+      expect(api.questions).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(4500));
+      expect(api.questions).toHaveBeenCalledTimes(times);
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a look that fails after a good one is said, what was read stays, and the next good look clears it", async () => {
+  const questions = vi.fn<Api["questions"]>().mockResolvedValueOnce([]).mockResolvedValueOnce(DEEP)
+    .mockRejectedValueOnce(new ApiFailure("offline", "连不上 WL。", true)).mockResolvedValue(DEEP);
+  vi.useFakeTimers();
+  try {
+    setup({ shown: true, talk: DEEP_TALK, questions });
+    await act(() => vi.advanceTimersByTimeAsync(0));   // the conversation is there, and asks for the questions
+    await act(() => vi.advanceTimersByTimeAsync(0));   // which have come
+    expect(screen.getByText(/还没有问过/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("alert").textContent).toContain("连不上 WL。");
+    expect(screen.getAllByRole("treeitem")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the tree not being there does not touch the conversation", async () => {
+  setup({ shown: true, talk: DEEP_TALK, questions: () => Promise.reject(new ApiFailure("offline", "连不上 WL。", true)) });
+  await screen.findByText("主线的一段");
+  expect(await screen.findByRole("button", { name: "重新读取" })).toBeTruthy();
+  expect(await box()).toBeTruthy();
 });
 
 test("what is typed while a question is on its way is not lost", async () => {
@@ -379,13 +637,13 @@ test("what is marked in the book or in an answer can go into the notes, and is u
   await box();
   onRecord.mockResolvedValueOnce(false);
   await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
-  expect(onRecord).toHaveBeenLastCalledWith(PICKED.text, PICKED.page);
+  expect(onRecord).toHaveBeenLastCalledWith(PICKED.text, { page: PICKED.page });
   expect(onAttach).not.toHaveBeenCalled();   // it did not get there
   await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
   await waitFor(() => expect(onAttach).toHaveBeenCalledWith(null));
   attach({ messageId: "main-1", quote: "两次访存" });
   await userEvent.click(screen.getByRole("button", { name: "记到笔记" }));
-  expect(onRecord).toHaveBeenLastCalledWith("两次访存", null);
+  expect(onRecord).toHaveBeenLastCalledWith("两次访存", "main");
 });
 
 test("a picture without words cannot go into the notes, and the reason is there", async () => {
@@ -403,7 +661,7 @@ test("words marked in a side answer can go into the notes without touching what 
   getSelection()?.selectAllChildren(answer);
   fireEvent.mouseUp(answer);
   await userEvent.click(within(dialog).getByRole("button", { name: "记到笔记" }));
-  expect(onRecord).toHaveBeenLastCalledWith("侧面回答", null);
+  expect(onRecord).toHaveBeenLastCalledWith("侧面回答", "side");
   await waitFor(() => expect(within(dialog).queryByRole("button", { name: "记到笔记" })).toBeNull());
   expect(onAttach).not.toHaveBeenCalled();
 });

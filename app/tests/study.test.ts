@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { StudyEvent } from "../shared/contracts.ts";
 import { WlError } from "../server/errors.ts";
+import { treeOf } from "../shared/question-tree.ts";
 import { PNG, picked, settle, study } from "./fixtures/study.ts";
 
 const NO_WORK = { steps: [], sources: [], files: [], usage: null };
@@ -146,18 +147,101 @@ test("asking twice while an answer is being written leaves one question", async 
   expect(service.messages(id)).toHaveLength(4);
 });
 
-test("a fourth answer waits for one of three to end, and can be stopped while it waits", async () => {
+test("a third side question waits for one of two to end, and can be stopped while it waits; the main conversation goes on", async () => {
   const { service, section, asked } = await study();
-  const sides = Array.from({ length: 5 }, () => service.openSide(section.id, { selection: picked() }));
+  const sides = Array.from({ length: 4 }, () => service.openSide(section.id, { selection: picked() }));
   sides.forEach((side, i) => service.send(side.id, ask(`问${i}`)));
+  service.send(service.mainThread(section.id).id, ask("主线"));
   await settle();
-  expect(asked).toHaveLength(3);
-  await service.stop(sides[3]?.id ?? "");
-  expect(service.messages(sides[3]?.id ?? "")[1]).toMatchObject({ status: "interrupted" });
+  expect(asked.map(({ request }) => request.turns.at(-1)?.text)).toEqual(["问0", "问1", "主线"]);
+  await service.stop(sides[2]?.id ?? "");
+  expect(service.messages(sides[2]?.id ?? "")[1]).toMatchObject({ status: "interrupted" });
   asked[1]?.done();
   await settle();
   expect(asked).toHaveLength(4);
-  expect(asked[3]?.request.turns.at(-1)?.text).toBe("问4");
+  expect(asked[3]?.request.turns.at(-1)?.text).toBe("问3");
+});
+
+test("the AI finds the section in view first, and where its side questions started", async () => {
+  const { service, section, other, asked } = await study();
+  const answer = async (thread: string, text: string) => {
+    const ids = service.send(thread, ask(text));
+    await settle();
+    asked.at(-1)?.say(`答${text}`); asked.at(-1)?.done();
+    await settle();
+    return ids.assistantMessageId;
+  };
+  await answer(service.mainThread(other.id).id, "别节的问题");
+  const main = service.mainThread(section.id);
+  const first = await answer(main.id, "怎么工作");
+  await answer(main.id, "又一个");
+  const side = service.openSide(section.id, { messageId: first, quote: "工作" });
+  const deeper = await answer(side.id, "侧一");
+  await answer(service.openSide(section.id, { messageId: deeper, quote: "侧" }).id, "侧二");
+  service.send(main.id, ask("整理"));
+  await settle();
+  const lines = asked.at(-1)?.use("search_history").text.split("\n") ?? [];
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toMatch(/^\[c1\] main conversation.*怎么工作/);
+  expect(lines[1]).toMatch(/^\[c2\] side.*about "工作" in the answer to "怎么工作" in c1: 侧一/);
+  expect(lines[2]).toMatch(/^\[c3\] side.*about "侧" in the answer to "侧一" in c2: 侧二/);
+  expect(lines[3]).toMatch(/^\[c4\] main conversation.*别节的问题/);
+  // The side question that started inside another one was given the marked words and nothing of what came before.
+  const inner = asked.find(({ request }) => request.turns.at(-1)?.text === "侧二")?.request;
+  expect(inner?.turns.map((turn) => turn.text)).toEqual(["<quoted_answer>\n侧\n</quoted_answer>", "侧二"]);
+  expect(inner?.system).toBe("");
+  expect(inner?.tools.map((tool) => tool.name)).not.toContain("search_history");
+});
+
+test("the AI is told the same beginning as the tree shows, also when the stored one is damaged", async () => {
+  const { service, section, other, asked, db } = await study();
+  const elsewhere = service.send(service.mainThread(other.id).id, ask("别节的问题"));
+  const main = service.mainThread(section.id);
+  const first = service.send(main.id, ask("怎么工作"));
+  await settle();
+  asked[0]?.say("别节的回答"); asked[0]?.done(); asked[1]?.say("用广播"); asked[1]?.done();
+  await settle();
+  const side = service.openSide(section.id, { messageId: first.assistantMessageId, quote: "广播" });
+  service.send(side.id, ask("是什么"));
+  await settle();
+  asked[2]?.say("发给所有人"); asked[2]?.done();
+  await settle();
+  db.prepare("UPDATE threads SET message_id = ? WHERE id = ?").run(elsewhere.assistantMessageId, side.id);
+  expect(treeOf(service.questions(section.id)).map(({ text }) => text)).toEqual(["怎么工作", "是什么"]);
+  service.send(main.id, ask("整理"));
+  await settle();
+  expect(asked[3]?.use("search_history").text).toMatch(/\[c2\] side question, section "[^"]*", about "广播": 是什么/);
+});
+
+test("the questions of a section tell where they came from, how often they were followed up and how they ended", async () => {
+  const { service, section, asked, open } = await study();
+  const main = service.mainThread(section.id);
+  const first = service.send(main.id, ask("怎么工作"));
+  await settle();
+  asked[0]?.say("用广播");
+  const side = service.openSide(section.id, { messageId: first.assistantMessageId, quote: "广播" });   // while that is still being written
+  const second = service.send(side.id, ask("是什么"));
+  const book159 = service.openSide(section.id, { selection: picked({ text: "高速缓存" }) });
+  service.send(book159.id, ask("解释"));
+  service.openSide(section.id, null);   // nothing was asked in it
+  await settle();
+  expect(service.questions(section.id).map(({ status }) => status)).toEqual(["answering", "answering", "answering"]);
+  asked[0]?.done(); asked[1]?.say("发给所有人"); asked[1]?.done(); asked[2]?.fail(quota());
+  await settle();
+  const third = service.send(side.id, ask("再细一点"));
+  service.send(main.id, { ...ask("过期"), quote: { messageId: first.assistantMessageId, quote: "用" } });
+  await settle();
+  const rows = service.questions(section.id);
+  expect(rows).toMatchObject([
+    { threadId: main.id, kind: "main", messageId: first.userMessageId, text: "怎么工作", about: null, from: null, answers: [first.assistantMessageId], followUps: 0, status: "done" },
+    { threadId: side.id, kind: "side", messageId: second.userMessageId, text: "是什么", about: { quote: "广播" }, from: first.assistantMessageId, answers: [second.assistantMessageId, third.assistantMessageId], followUps: 1, status: "answering" },
+    { threadId: book159.id, kind: "side", text: "解释", about: { page: 1, text: "高速缓存" }, from: null, followUps: 0, status: "unfinished" },
+    { threadId: main.id, text: "过期", about: { quote: "用" }, from: null, status: "answering" },
+  ]);
+  expect(rows.map(({ order }) => order)).toEqual(rows.map(({ order }) => order).toSorted((a, b) => a - b));
+  expect(open().questions(section.id).map(({ status }) => status)).toEqual(["done", "unfinished", "unfinished", "unfinished"]);   // after a crash
+  expect(service.thread(side.id)).toEqual(side);
+  expect(() => service.questions("none")).toThrow(code("section_missing"));
 });
 
 test("text is saved while it arrives, and what a crash leaves is marked interrupted at the next start", async () => {

@@ -4,6 +4,7 @@ import { ApiFailure, messageOf, type Api, type Attached } from "./api.ts";
 import { BookSettings } from "./BookSettings.tsx";
 import { Chat, type Record } from "./Chat.tsx";
 import { Contents } from "./Contents.tsx";
+import type { Drafts } from "./drafts.ts";
 import { Notes, type NotesHandle } from "./notes/Notes.tsx";
 import { NoteActionsContext, type Changed, type NoteActions, type Shown } from "./notes/changes.ts";
 import { pageNameFor, passageOf, today } from "./notes/passage.ts";
@@ -17,7 +18,7 @@ const POLL_MS = 2000;
 const MAX_MISSES = 10;
 
 /** One open book: the page on the left, the study panel beside it, and the notes on the right when they are wanted. */
-export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeave: () => void }) {
+export function Workspace({ api, book, drafts, onLeave }: { api: Api; book: Book; drafts: Drafts; onLeave: () => void }) {
   const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [sections, setSections] = useState<Section[] | null>(null);
@@ -25,6 +26,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
   const [sectionsRound, setSectionsRound] = useState(0);
   const [openId, setOpenId] = useState(() => recall(`section:${book.id}`));
   const [showContents, setShowContents] = useState(openId === null);
+  const [showQuestions, setShowQuestions] = useState(false);
   /** Hidden only while it holds something not saved. Otherwise it is null, so that opening it reads the setting again. */
   const [settings, setSettings] = useState<"shown" | "hidden" | null>(null);
   const settingsEdited = useRef(false);
@@ -63,6 +65,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     redo: (change) => revise(change, api.redoNote),
   }), [api, compared, notePages, revise, showNotes, toggleNotes]);
   const open = sections?.find((section) => section.id === openId) ?? null;
+  const questionsInView = showQuestions && !showContents && open !== null;
 
   useEffect(() => {
     let current = true;
@@ -109,7 +112,7 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
     recording.current = true;
     toggleNotes(true);
     const section = open?.title ?? book.title;
-    const passage = passageOf(text, from === null ? { kind: "answer", section, date: today() } : { kind: "book", title: book.title, page: from });
+    const passage = passageOf(text, typeof from === "object" ? { kind: "book", title: book.title, page: from.page } : { kind: from === "side" ? "side" : "answer", section, date: today() });
     try {
       await notes.current?.record(passage, pageNameFor(section));
       setProblem(null);
@@ -147,6 +150,10 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
           <div className="study-bar">
             <h2>{open?.title ?? "选一节开始"}</h2>
             <div className="row">
+              <button type="button" aria-expanded={questionsInView} disabled={!open} onClick={() => {
+                setShowQuestions(!questionsInView);
+                setShowContents(false);
+              }}>问题</button>
               <button type="button" aria-expanded={showSettings} onClick={() => showSettings ? closeSettings() : setSettings("shown")}>设定</button>
               <button type="button" aria-expanded={showContents} onClick={() => setShowContents(!showContents)}>目录</button>
               <button type="button" aria-expanded={showNotes} onClick={() => toggleNotes(!showNotes)}>笔记</button>
@@ -164,12 +171,13 @@ export function Workspace({ api, book, onLeave }: { api: Api; book: Book; onLeav
                 onSave={async (base, list) => setSections(await api.saveSections(book.id, base, list))} />
             : !showContents && !open && <div className="study-body">
                 {selection && <SelectionCard selection={selection} onClear={() => setAttached(null)}
-                  onRecord={() => void record(selection.text, selection.page).then((done) => { if (done) setAttached(null); })} />}
+                  onRecord={() => void record(selection.text, { page: selection.page }).then((done) => { if (done) setAttached(null); })} />}
                 <p className="hint">先在目录里选一节，就可以提问。</p>
               </div>}
           {open && (   // stays while the contents are shown, so that a half-typed question is not lost
             <div className="chat-place" hidden={showContents}>
-              <Chat key={open.id} api={api} section={open} page={page} note={openNote} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} onRecord={record} />
+              <Chat key={open.id} api={api} section={open} page={page} note={openNote} attached={attached} onAttach={attach} onPage={(n) => setTarget({ page: n })} onRecord={record}
+                drafts={drafts} questions={questionsInView} onQuestions={setShowQuestions} />
             </div>
           )}
         </section>} />}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, Section, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote, type TakeNote } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, QuestionRow, Section, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote, type TakeNote } from "../shared/contracts.ts";
 
 /** What the next question is about: something picked in the book, or words of an answer. */
 export type Attached = NonNullable<NewSide>;
@@ -94,6 +94,8 @@ export const api = {
   setting: (bookId: string) => call(BookSetting.extend({ folder: z.string() }), "GET", `/books/${bookId}/setting`),
   saveSetting: (bookId: string, setting: BookSetting) => call(Nothing, "PUT", `/books/${bookId}/setting`, setting),
   threads: (sectionId: string) => call(z.object({ main: Thread }), "GET", `/sections/${sectionId}/threads`),
+  questions: (sectionId: string) => call(z.array(QuestionRow), "GET", `/sections/${sectionId}/questions`),
+  thread: (threadId: string) => call(Thread, "GET", `/threads/${threadId}`),
   events,
   openSide: (sectionId: string, from: Attached | null) => call(Thread, "POST", `/sections/${sectionId}/sides`, from),
   ask: async (threadId: string, text: string, attached: Attached | null, page: number, note: string | null) => {

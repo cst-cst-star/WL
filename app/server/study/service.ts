@@ -1,5 +1,6 @@
 import { filesIn } from "../../shared/files.ts";
-import type { Block, BookSetting, FileRef, Message, NewSide, Question, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
+import type { Block, BookSetting, FileRef, Message, NewSide, Question, QuestionRow, Quote, SelectionInput, Step, StudyEvent, Thread } from "../../shared/contracts.ts";
+import { treeOf, type QuestionNode } from "../../shared/question-tree.ts";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
 import type { LibraryStore } from "../library/store.ts";
@@ -7,10 +8,9 @@ import { framesOf, type Log } from "../log.ts";
 import { dropCutOff, splitUnfinished, stripMarkers } from "../tutor/markers.ts";
 import type { ModelClient, ModelRequest } from "../tutor/model.ts";
 import { buildTurns, type PastTurn } from "../tutor/request.ts";
-import { toolbox } from "../tutor/tools.ts";
+import { toolbox, type Conversation } from "../tutor/tools.ts";
 import type { StudyStore } from "./store.ts";
-
-const MAX_ANSWERS = 3;
+import { stopped, Turns } from "./turns.ts";
 
 type Listener = (event: StudyEvent) => void;
 type Deps = {
@@ -36,8 +36,7 @@ export class StudyService {
   readonly #deps: Deps;
   readonly #running = new Map<string, Running>();
   readonly #listeners = new Map<string, Set<Listener>>();
-  readonly #waiting: (() => void)[] = [];
-  #active = 0;
+  readonly #turns = new Turns();
 
   constructor(deps: Deps) { this.#deps = deps; }
 
@@ -59,6 +58,32 @@ export class StudyService {
     if (origin && "selection" in origin) return store.addThread(sectionId, "side", { selectionId: this.#keep(bookId, origin.selection) });
     if (origin) this.#checkQuote(sectionId, origin);
     return store.addThread(sectionId, "side", origin);
+  }
+
+  thread(threadId: string): Thread { return this.#deps.store.thread(threadId); }
+
+  /** What was asked in a section: the questions of the main conversation, and each side question with its first one. */
+  questions(sectionId: string): QuestionRow[] {
+    const { store, library } = this.#deps;
+    library.getSection(sectionId);
+    const rows: QuestionRow[] = [];
+    const last = new Map<string, QuestionRow>();   // by thread: the row its next message belongs to
+    for (const part of store.questionParts(sectionId)) {
+      const row = last.get(part.threadId);
+      if (part.role === "assistant") {
+        if (!row) continue;
+        row.answers.push(part.id);
+        row.status = part.status === "done" ? "done" : this.#running.get(part.threadId)?.messageId === part.id ? "answering" : "unfinished";
+      } else if (row && part.kind === "side") {
+        row.followUps += 1;
+      } else {
+        const { threadId, kind, order, text, about, from } = part;
+        const asked: QuestionRow = { threadId, kind, messageId: part.id, order, text, about, from, answers: [], followUps: 0, status: "unfinished" };
+        rows.push(asked);
+        last.set(threadId, asked);
+      }
+    }
+    return rows;
   }
 
   messages(threadId: string): Message[] {
@@ -154,11 +179,11 @@ export class StudyService {
     let first: number | null = null;
     let failure: unknown = null;
     try {
-      await this.#turn(running.abort.signal);
+      const release = await this.#turns.take(thread.kind, running.abort.signal);
       try {
         await this.#write(running, () => { first ??= Math.round(performance.now() - began); });
       } finally {
-        this.#release();
+        release();
       }
       if (!running.now.text.trim()) throw new WlError("model", "empty_answer", "模型没有写出回答，请重试。", { retryable: true });
     } catch (error) {
@@ -239,6 +264,32 @@ export class StudyService {
     }
   }
 
+  /** The conversations of a book without the messages in `except`, those of one section first. Side questions begin where the tree shows them. */
+  #history(bookId: string, sectionId: string, except: string[]): Conversation[] {
+    const past = this.#deps.store.pastConversations(bookId);
+    const asked = new Map<string, string>();   // the question of each answer
+    for (const { messages } of past) {
+      messages.forEach(({ id, role }, at) => { if (role === "assistant") asked.set(id, messages[at - 1]?.text ?? ""); });
+    }
+    const above = new Map<string, string>();   // by side question: the conversation it hangs under
+    const walk = (nodes: QuestionNode[]): void => nodes.forEach(({ threadId, children }) => {
+      for (const child of children) above.set(child.threadId, threadId);
+      walk(children);
+    });
+    for (const id of new Set(past.map(({ thread }) => thread.sectionId))) walk(treeOf(this.questions(id)));
+    const beginning = ({ id, origin }: Thread): Conversation["origin"] => {
+      if (!origin) return null;
+      if ("selection" in origin) return { page: origin.selection.page, text: origin.selection.text };
+      const conversation = above.get(id) ?? null;
+      return { quote: origin.quote, conversation, question: conversation === null ? null : asked.get(origin.messageId) ?? null };
+    };
+    return past.toSorted((a, b) => Number(b.thread.sectionId === sectionId) - Number(a.thread.sectionId === sectionId))
+      .map(({ thread, sectionTitle, messages }) => ({
+        id: thread.id, title: sectionTitle, kind: thread.kind, origin: beginning(thread),
+        messages: messages.filter(({ id, text }) => !except.includes(id) && text.trim()),
+      })).filter(({ messages }) => messages.length);
+  }
+
   /** Everything the model gets for one answer. A side question gets neither the setting nor a way to other conversations. */
   #requestOf({ thread, messageId }: Running, reports: Parameters<typeof toolbox>[1]): Omit<ModelRequest, "signal"> {
     const { store, library, workspaces } = this.#deps;
@@ -259,9 +310,7 @@ export class StudyService {
     const tools = toolbox({
       book: library.getBook(bookId), sections: library.listSections(bookId), viewing: { section: section.title, page: store.viewedPage(question.id), note: store.openNote(question.id) },
       blocks: (first, last) => this.#deps.blocks(bookId, first, last), workspace: workspaces.of(bookId),
-      ...(main ? { history: () => store.pastConversations(bookId).map(({ thread: { kind }, sectionTitle, messages }) => ({
-        title: sectionTitle, kind, messages: messages.filter((message) => message.id !== question.id && message.id !== messageId && message.text.trim()),
-      })).filter(({ messages }) => messages.length) } : {}),
+      ...(main ? { history: () => this.#history(bookId, section.id, [question.id, messageId]) } : {}),
     }, reports);
     return {
       system: main ? setting.text : "", webSearch: setting.webSearch, tools,
@@ -306,29 +355,8 @@ export class StudyService {
   #publish(threadId: string, event: StudyEvent): void {
     this.#listeners.get(threadId)?.forEach((listener) => listener(event));
   }
-
-  /** Waits until fewer than MAX_ANSWERS are being written. */
-  async #turn(signal: AbortSignal): Promise<void> {
-    if (this.#active < MAX_ANSWERS) { this.#active += 1; return; }
-    await new Promise<void>((resolve, reject) => {
-      const leave = () => {
-        this.#waiting.splice(this.#waiting.indexOf(go), 1);
-        reject(stopped());
-      };
-      const go = () => { signal.removeEventListener("abort", leave); resolve(); };
-      this.#waiting.push(go);
-      signal.addEventListener("abort", leave, { once: true });
-    });
-  }
-
-  #release(): void {
-    const next = this.#waiting.shift();
-    if (next) next();   // the place is handed on, so the count stays
-    else this.#active -= 1;
-  }
 }
 
-const stopped = () => new WlError("logic", "stopped", "已停止。");
 const longer = ({ now, before }: Running): Work =>
   now.text.length > before.text.length || (now.text.length === before.text.length && now.steps.length >= before.steps.length) ? now
     : { ...before, steps: [...before.steps, ...changesIn(now).slice(changesIn(before).length)] };

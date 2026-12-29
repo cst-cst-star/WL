@@ -71,9 +71,44 @@ test("the book is searched for paragraphs that hold every word, whatever their c
 });
 
 const PAST: NonNullable<Environment["history"]> = () => [
-  { title: "1.1 ARP", kind: "main", messages: [{ role: "user", text: "什么是 ARP？" }, { role: "assistant", text: "地址解析协议" }] },
-  { title: "1.1 ARP", kind: "side", messages: [{ role: "user", text: "广播是什么？" }, { role: "assistant", text: "发给所有主机" }] },
+  { id: "m", title: "1.1 ARP", kind: "main", origin: null, messages: [{ role: "user", text: "什么是 ARP？" }, { role: "assistant", text: "地址解析协议" }] },
+  { id: "s", title: "1.1 ARP", kind: "side", origin: { quote: "用广播问", conversation: "m", question: "什么是 ARP？" }, messages: [{ role: "user", text: "广播是什么？" }, { role: "assistant", text: "发给所有主机" }] },
+  { id: "p", title: "第一章", kind: "side", origin: { page: 159, text: "ARP 高速缓存" }, messages: [{ role: "user", text: "多久过期？" }, { role: "assistant", text: "几分钟" }] },
 ];
+
+test("side questions tell where they started, and one section can be asked for alone", () => {
+  const { run } = setup({ history: PAST });
+  const all = run("search_history", {}).text;
+  expect(all).toMatch(/\[c2\] side question, section "1\.1 ARP", about "用广播问" in the answer to "什么是 ARP？" in c1: 广播是什么？/);
+  expect(all).toMatch(/\[c3\] side question, section "第一章", about "ARP 高速缓存" on page 159: 多久过期？/);
+  const one = run("search_history", { section: " 第一章 " }).text;
+  expect(one).toContain("[c3]");   // the number stays the same
+  expect(one).not.toContain("[c1]");
+  expect(run("search_history", { section: "第一章", words: "主机" }).text).toBe("Nothing found.");
+  expect(run("search_history", { section: "1.1" })).toMatchObject({ failed: true, text: expect.stringContaining("list_contents") as string });
+  expect(run("search_history", { section: "  " })).toMatchObject({ failed: true, text: expect.stringContaining("list_contents") as string });   // not the whole book
+  expect(run("read_history", { conversation: "c3" }).text).toMatch(/^\[c3\] .*on page 159/);
+});
+
+test("sections of the same name are looked through together, and one without conversations is no mistake", () => {
+  const { run } = setup({ history: () => [...PAST(), { id: "x", title: "1.1 ARP", kind: "main", origin: null, messages: [{ role: "user", text: "同名的另一节" }] }], sections: [section("1.1 ARP", 1, 2), section("1.1 ARP", 5, 6), section("空的", 7, 8)] });
+  expect(run("search_history", { section: "1.1 ARP" }).text.match(/\[c\d\]/g)).toEqual(["[c1]", "[c2]", "[c4]"]);
+  expect(run("search_history", { section: "空的" })).toMatchObject({ failed: false, text: "There are none." });
+});
+
+test("a long beginning is cut short, and a picture without words is called one", () => {
+  const { run } = setup({ history: () => [{ ...PAST()[1]!, origin: { quote: "长".repeat(5000), conversation: null, question: null } }, { ...PAST()[2]!, origin: { page: 3, text: "" } }] });
+  const { text } = run("search_history", {});
+  expect(text.length).toBeLessThan(1500);
+  expect(text).toContain("about a picture on page 3");
+});
+
+test("the AI is told what is meant when the learner does not say", () => {
+  const about = setup({ history: PAST }).tools.find(({ name }) => name === "search_history")?.description ?? "";
+  expect(about).toMatch(/section in view/);
+  expect(about).toMatch(/note that is open/);
+  expect(about).toMatch(/ask.*or make a new/);
+});
 
 test("earlier conversations can be listed, searched and read under temporary numbers", () => {
   const { run, steps } = setup({ history: PAST });
@@ -145,7 +180,7 @@ test("results are cut at one limit, and refused after another", () => {
 
 test("what is too long for one result can be read to its end, part by part", () => {
   const long = `${"甲".repeat(70_000)}中间${"乙".repeat(50_000)}结尾`;
-  const { run, workspace } = setup({ history: () => [{ title: "1.1 ARP", kind: "main", messages: [{ role: "assistant", text: long }] }] });
+  const { run, workspace } = setup({ history: () => [{ id: "m", title: "1.1 ARP", kind: "main", origin: null, messages: [{ role: "assistant", text: long }] }] });
   workspace.write("a.txt", long);
   for (const [name, input] of [["read_history", { conversation: "c1" }], ["read_file", { name: "a.txt" }]] as const) {
     const first = run(name, input).text;
