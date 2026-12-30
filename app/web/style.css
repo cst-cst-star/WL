@@ -283,7 +283,7 @@ blockquote { margin: 0; }
 .conflict h4 { margin: 0.6rem 0 0; font-size: 0.875rem; font-weight: 600; }
 .conflict pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; justify-self: stretch; max-height: 40vh; overflow: auto; background: var(--sheet); border: 1px solid var(--line); border-radius: var(--round); padding: 0.5rem 0.8rem; }
 @media (max-width: 1099px) {
-  .split-notes { grid-template-columns: minmax(0, 1fr) !important; }
+  .split-notes { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr); }
   .split-notes > .divider { display: none; }
   .notes { position: absolute; inset: 0 0 0 auto; width: min(100%, 30rem); border-inline-start: 1px solid var(--line); box-shadow: 0 0 28px rgb(28 43 58 / 0.28); }
 }
