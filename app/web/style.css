@@ -57,7 +57,7 @@ body:has(> #root > .library) { background: var(--desk); }
 .settings h2 { font-size: 0.875rem; font-weight: 400; }
 .settings a { color: var(--pen); }
 .books { margin-inline: -1rem; }
-.books li + li button { box-shadow: 0 -1px var(--line); }
+.books li + li::before { content: ""; display: block; margin-inline: 1rem; border-top: 1px solid var(--line); }
 .books button { width: 100%; display: flex; align-items: baseline; gap: 1rem; justify-content: space-between; border: 0; background: none; padding: 1.1rem 1rem; text-align: start; white-space: normal; }
 .books button:hover:not(:disabled) { background: var(--pen-wash); }
 .books strong { font-size: 1.25rem; font-weight: 600; line-height: 1.4; }
