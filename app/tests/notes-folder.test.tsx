@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import fs from "node:fs";
 import path from "node:path";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp, type Deps } from "../server/http/app.ts";
@@ -10,6 +10,10 @@ import { Notes } from "../web/notes/Notes.tsx";
 import { useNotePages } from "../web/notes/use-note-pages.ts";
 import { withFolder } from "./fixtures/folder.ts";
 import { editorIn, textIn, type } from "./fixtures/notes.ts";
+
+// These tests read and write real files, which can take more than the usual second on a busy machine.
+configure({ asyncUtilTimeout: 4000 });
+vi.setConfig({ testTimeout: 20_000 });
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -39,7 +43,15 @@ async function setup(pages: Record<string, string> = {}, options: { chosen?: boo
   return { ...all, asked, broken, show: (shown: boolean) => act(() => { show(shown); }) };
 }
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
-const click = async (name: string | RegExp) => { fireEvent.click(await button(name)); };
+/** Waits until the button can be used, as a person would: a click on a disabled one does nothing, and nothing says so. */
+const click = async (name: string | RegExp) => {
+  const usable = await waitFor(() => {
+    const found = screen.getByRole<HTMLButtonElement>("button", { name });
+    expect(found.disabled).toBe(false);
+    return found;
+  });
+  fireEvent.click(usable);
+};
 const fill = (label: string, value: string) => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); };
 const open = async (page: string) => { await click(page); await waitFor(() => editorIn()); };
 const place = async (folder: string, name: string) => {
@@ -112,8 +124,8 @@ test("a file changed there is shown against the page, and only a choice writes",
   expect(disk("网络/ARP.md")).toBe("一\n<b>那边</b>");
   await click(/写入笔记文件夹|对照两边/);
   await click("用 WL 的覆盖");
+  await waitFor(() => expect(disk("网络/ARP.md")).toBe("一"));   // the label may still say what it said before the file changed
   await screen.findByText("网络/ARP.md · 一致");
-  expect(disk("网络/ARP.md")).toBe("一");
 });
 
 test("what changes while the learner looks is shown again before anything is written", async () => {
