@@ -24,7 +24,7 @@ function setup() {
   return { library, shelf, importBook, folderOf, seenOf };
 }
 
-const changed: unknown = expect.objectContaining({ code: "shelf_changed", category: "logic", message: "书架已经在别处改过了。现在显示的是最新的，请看过再试。" });
+const changed: unknown = expect.objectContaining({ code: "shelf_changed", category: "logic", message: "书架已经在别处改过了，这次没有改动。请看过最新的书架再试。" });
 
 test("folders are sorted by name, pinyin and numbers included, and books stay in the order they were added", async () => {
   const { shelf, importBook } = setup();

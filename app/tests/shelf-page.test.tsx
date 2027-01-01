@@ -17,7 +17,7 @@ const MATH = { id: "m", name: "数学" };
 
 const failure = (code: string, message: string) => new ApiFailure(code, message, false);
 const gone = () => failure("folder_missing", "这个文件夹已经不在了。");
-const CHANGED = "书架已经在别处改过了。现在显示的是最新的，请看过再试。";
+const CHANGED = "书架已经在别处改过了，这次没有改动。请看过最新的书架再试。";
 const changed = () => failure("shelf_changed", CHANGED);
 
 /** A server that keeps its shelf in memory. `held` is what it has now; a test may change it behind the page's back. */

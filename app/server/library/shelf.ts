@@ -7,7 +7,7 @@ import { BOOK } from "./store.ts";
 
 const BY_NAME = new Intl.Collator("zh-CN", { numeric: true });
 
-const changedElsewhere = () => new WlError("logic", "shelf_changed", "书架已经在别处改过了。现在显示的是最新的，请看过再试。");
+const changedElsewhere = () => new WlError("logic", "shelf_changed", "书架已经在别处改过了，这次没有改动。请看过最新的书架再试。");
 
 // SQLite's NOCASE knows only ASCII letters and nothing about full-width ones, so names are compared here.
 const nameKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();

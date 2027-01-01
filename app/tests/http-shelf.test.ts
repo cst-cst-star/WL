@@ -89,7 +89,7 @@ test("a change made from an outdated shelf is refused and changes nothing", asyn
   const two = await addFolder("二");
   const { id } = await (await importBook()).json() as Book;
   const move = (folderId: string | null, seen: string | null) => send("PUT", `/api/books/${id}/folder`, { folderId, seen });
-  const stale = { status: 409, code: "shelf_changed", message: "书架已经在别处改过了。现在显示的是最新的，请看过再试。" };
+  const stale = { status: 409, code: "shelf_changed", message: "书架已经在别处改过了，这次没有改动。请看过最新的书架再试。" };
   expect((await move(one.id, null)).status).toBe(204);   // another tab
 
   expect(await refusal(await send("DELETE", `/api/folders/${one.id}`, { name: "一", bookIds: [] }))).toMatchObject(stale);
