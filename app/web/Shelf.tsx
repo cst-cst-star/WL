@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
 import type { Book, Folder, Shelf as Shelved, ShelfBook } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
@@ -26,23 +26,67 @@ function recallFolded(): string[] {
   }
 }
 
+/** The `data-focus` of the button that opens an editor. */
+const opener = (editing: Editing) => "folderId" in editing ? `${editing.kind}:${editing.folderId}` : `move:${editing.bookId}`;
+
+/** Whether what an editor is about is still on the shelf. A move needs a folder to exist, as its button does. */
+function stillThere(editing: Editing, { folders, books }: Shelved): boolean {
+  if ("folderId" in editing) return folders.some((folder) => folder.id === editing.folderId);
+  return (editing.kind !== "move" || folders.length > 0) && books.some((book) => book.id === editing.bookId);
+}
+
 /** The folders with their books, then the books outside every folder. */
 export function Shelf({ shelf, busy, onOpen, api, change }: Props) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [folded, setFolded] = useState(recallFolded);
   const [problem, setProblem] = useState<string | null>(null);
 
+  const [returnTo, setReturnTo] = useState<{ to: string } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [wasBusy, setWasBusy] = useState(busy);
+
+  // Adjusted while rendering: a failure is forgotten when any later change starts, one made outside this list too.
+  if (busy !== wasBusy) {
+    setWasBusy(busy);
+    if (busy) setProblem(null);
+  }
+  if (editing && !stillThere(editing, shelf)) setEditing(null);
+
+  // After the editor has closed: to the button that opened it, or to the list when that button is gone.
+  useEffect(() => {
+    if (returnTo) (root.current?.querySelector<HTMLElement>(`[data-focus="${returnTo.to}"]`) ?? root.current)?.focus();
+  }, [returnTo]);
+
   const edit = (next: Editing | null) => {
     setEditing(next);
     setProblem(null);
   };
+  const close = (closed: Editing) => {
+    setReturnTo({ to: opener(closed) });
+    edit(null);
+  };
+  /** Makes the change the open editor asks for; false when it was refused. */
   const run = async (work: () => Promise<unknown>) => {
-    setProblem(null);
     try {
       await change(work);
-      setEditing(null);
+      if (editing) close(editing);
+      return true;
     } catch (error) {
       setProblem(messageOf(error));
+      return false;
+    }
+  };
+  const makeFolderFor = async (bookId: string, name: string) => {
+    let made = false;
+    const moved = await run(async () => {
+      const folder = await api.addFolder(name);
+      made = true;
+      await api.moveBook(bookId, folder.id);
+    });
+    // The folder is there, so the same name would be refused: offer it in the move menu instead.
+    if (!moved && made) {
+      setEditing({ kind: "move", bookId });
+      setReturnTo({ to: `move:${bookId}` });
     }
   };
   const toggle = (id: string) => {
@@ -62,7 +106,7 @@ export function Shelf({ shelf, busy, onOpen, api, change }: Props) {
         ))}
         {book.folderId !== null && <button type="button" disabled={busy} onClick={() => moveTo(null)}>不放文件夹</button>}
         <button type="button" disabled={busy} onClick={() => edit({ kind: "newFolderFor", bookId: book.id })}>新建文件夹</button>
-        <button type="button" className="quiet" onClick={() => edit(null)}>取消</button>
+        <button type="button" className="quiet" disabled={busy} onClick={() => close({ kind: "move", bookId: book.id })}>取消</button>
       </div>
     );
   };
@@ -78,13 +122,15 @@ export function Shelf({ shelf, busy, onOpen, api, change }: Props) {
                 <strong>{book.title}</strong>
                 <span>{book.pageCount} 页，{book.kind === "scanned" ? "扫描版" : "自带文字"}</span>
               </button>
-              <button type="button" className="quiet" aria-label={`移动 ${book.title}`} aria-expanded={here !== null} disabled={busy}
-                onClick={() => edit(here ? null : { kind: "move", bookId: book.id })}>移到…</button>
+              {shelf.folders.length > 0 && (
+                <button type="button" className="quiet" aria-label={`移动 ${book.title}`} aria-expanded={here !== null} disabled={busy}
+                  data-focus={`move:${book.id}`} onClick={() => edit(here ? null : { kind: "move", bookId: book.id })}>移到…</button>
+              )}
             </div>
             {here === "move" && moveMenu(book)}
             {here === "newFolderFor" && (
-              <FolderForm label="新文件夹的名称" busy={busy} onCancel={() => edit(null)}
-                onSave={(name) => run(async () => api.moveBook(book.id, (await api.addFolder(name)).id))} />
+              <FolderForm label="新文件夹的名称" busy={busy} onCancel={() => close({ kind: "newFolderFor", bookId: book.id })}
+                onSave={(name) => makeFolderFor(book.id, name)} />
             )}
           </li>
         );
@@ -95,32 +141,33 @@ export function Shelf({ shelf, busy, onOpen, api, change }: Props) {
   const folderHead = (folder: Folder, count: number) => {
     const here = editing && "folderId" in editing && editing.folderId === folder.id ? editing.kind : null;
     if (here === "rename") {
-      return <FolderForm label="新名称" initial={folder.name} busy={busy} onCancel={() => edit(null)}
-        onSave={(name) => run(() => api.renameFolder(folder.id, name))} />;
+      return <FolderForm key="rename" label="新名称" initial={folder.name} busy={busy} onCancel={() => close({ kind: "rename", folderId: folder.id })}
+        onSave={async (name) => { await run(() => api.renameFolder(folder.id, name)); }} />;
     }
     if (here === "remove") {
       return (
-        <div className="folder-remove">
-          <p>删除“{folder.name}”？{count > 0 && `里面的 ${count} 本书会回到外面。`}</p>
+        // Keyed apart from the title row, so that a focused button never turns into another one.
+        <div key="remove" className="folder-remove" role="group" aria-labelledby={`remove-${folder.id}`}>
+          <p id={`remove-${folder.id}`}>删除“{folder.name}”？{count > 0 && `里面的 ${count} 本书会回到外面。`}</p>
           <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api.removeFolder(folder.id))}>删除</button>
-          <button type="button" onClick={() => edit(null)}>取消</button>
+          <button type="button" autoFocus disabled={busy} onClick={() => close({ kind: "remove", folderId: folder.id })}>取消</button>
         </div>
       );
     }
     return (
-      <div className="folder-head">
+      <div key="head" className="folder-head">
         <button type="button" className="folder-title" aria-expanded={!folded.includes(folder.id)} onClick={() => toggle(folder.id)}>
           <strong>{folder.name}</strong> <span>{count} 本</span>
         </button>
-        <button type="button" className="quiet" aria-label={`改名 ${folder.name}`} disabled={busy} onClick={() => edit({ kind: "rename", folderId: folder.id })}>改名</button>
-        <button type="button" className="quiet" aria-label={`删除 ${folder.name}`} disabled={busy} onClick={() => edit({ kind: "remove", folderId: folder.id })}>删除</button>
+        <button type="button" className="quiet" aria-label={`改名 ${folder.name}`} disabled={busy} data-focus={`rename:${folder.id}`} onClick={() => edit({ kind: "rename", folderId: folder.id })}>改名</button>
+        <button type="button" className="quiet" aria-label={`删除 ${folder.name}`} disabled={busy} data-focus={`remove:${folder.id}`} onClick={() => edit({ kind: "remove", folderId: folder.id })}>删除</button>
       </div>
     );
   };
 
   const loose = booksIn(null);
   return (
-    <div className="shelf">
+    <div className="shelf" ref={root} tabIndex={-1}>
       {problem && <p role="alert" className="problem">{problem}</p>}
       {shelf.folders.map((folder) => {
         const books = booksIn(folder.id);
@@ -149,7 +196,7 @@ export function FolderForm({ label, initial = "", busy, onSave, onCancel }: {
     <form className="folder-form" onSubmit={submit}>
       <label>{label}<input value={name} autoFocus autoComplete="off" onChange={(event) => setName(event.target.value)} /></label>
       <button type="submit" className="primary" disabled={busy}>保存</button>
-      <button type="button" onClick={onCancel}>取消</button>
+      <button type="button" disabled={busy} onClick={onCancel}>取消</button>
     </form>
   );
 }

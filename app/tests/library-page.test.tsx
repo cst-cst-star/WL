@@ -27,7 +27,7 @@ test("an empty shelf explains how to add a book, and an added book is opened", a
 test("a refused import shows the reason and keeps the path", async () => {
   const importBook = () => Promise.reject(new ApiFailure("not_pdf", "这不是 PDF 文件。", false));
   render(<Library api={{ shelf: shelf(BOOK), importBook } as unknown as Api} onOpen={() => {}} />);
-  await screen.findByRole("button", { name: /^计算机组成原理/ });
+  await screen.findByRole("button", { name: /计算机组成原理/ });
   await userEvent.type(screen.getByLabelText("PDF 的完整路径"), "x.txt");
   await userEvent.click(screen.getByRole("button", { name: "导入" }));
   expect((await screen.findByRole("alert")).textContent).toBe("这不是 PDF 文件。");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Book, Shelf as Shelved } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
 import { FolderForm, Shelf } from "./Shelf.tsx";
@@ -15,6 +15,13 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
   const [importing, setImporting] = useState(false);
   const [importProblem, setImportProblem] = useState<string | null>(null);
 
+  const newFolder = useRef<HTMLButtonElement>(null);
+  const [formClosed, setFormClosed] = useState(0);
+
+  useEffect(() => {
+    if (formClosed) newFolder.current?.focus();
+  }, [formClosed]);
+
   const read = useCallback(() => api.shelf().then(
     (found) => { setShelf(found); setUnread(null); },
     (error: unknown) => setUnread(messageOf(error)),
@@ -25,6 +32,8 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
   // Every button that starts a change is disabled while `busy`, so only one runs at a time.
   const change = async (work: () => Promise<unknown>) => {
     setBusy(true);
+    setMakingProblem(null);
+    setImportProblem(null);
     try {
       await work();
     } finally {
@@ -33,18 +42,18 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
     }
   };
 
-  const makeFolder = async (name: string) => {
-    setMakingProblem(null);
-    try {
-      await change(() => api.addFolder(name));
-      setMaking(false);
-    } catch (error) {
-      setMakingProblem(messageOf(error));
-    }
-  };
   const showMaking = (shown: boolean) => {
     setMaking(shown);
     setMakingProblem(null);
+    if (!shown) setFormClosed((times) => times + 1);
+  };
+  const makeFolder = async (name: string) => {
+    try {
+      await change(() => api.addFolder(name));
+      showMaking(false);
+    } catch (error) {
+      setMakingProblem(messageOf(error));
+    }
   };
 
   // A chosen folder that is gone counts as none.
@@ -53,7 +62,6 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
   const add = async (event: FormEvent) => {
     event.preventDefault();
     setImporting(true);
-    setImportProblem(null);
     try {
       let book: Book | undefined;
       await change(async () => { book = await api.importBook(path, target || null); });
@@ -69,7 +77,7 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
     <>
       <div className="shelf-title">
         <h1>书架</h1>
-        {shelf && <button type="button" disabled={busy} onClick={() => showMaking(true)}>新建文件夹</button>}
+        {shelf && <button ref={newFolder} type="button" disabled={busy} onClick={() => showMaking(true)}>新建文件夹</button>}
       </div>
       {making && <FolderForm label="新文件夹的名称" busy={busy} onSave={makeFolder} onCancel={() => showMaking(false)} />}
       {makingProblem && <p role="alert" className="problem">{makingProblem}</p>}

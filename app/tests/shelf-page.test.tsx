@@ -67,6 +67,8 @@ const into = () => screen.getByLabelText<HTMLSelectElement>("放进");
 /** The part of the page that shows one folder. */
 const folderOf = (name: string) => within(screen.getByRole("region", { name }));
 const alerts = () => screen.queryAllByRole("alert").map((a) => a.textContent);
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+const focused = () => document.activeElement;
 
 test("without folders the shelf only offers to make one", async () => {
   open(server({ books: [book("a", "书")] }));
@@ -74,6 +76,7 @@ test("without folders the shelf only offers to make one", async () => {
   expect(screen.getByRole("button", { name: "新建文件夹" })).toBeTruthy();
   expect(screen.queryByLabelText("放进")).toBeNull();
   expect(screen.queryByRole("button", { name: /^改名/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^移动/ })).toBeNull();
 });
 
 test("a new folder shows up empty and says how to fill it", async () => {
@@ -102,7 +105,7 @@ test("a book is moved into a folder and out again", async () => {
 });
 
 test("a folder made while moving a book gets the book", async () => {
-  const s = server({ books: [book("a", "书")] });
+  const s = server({ folders: [{ id: "e", name: "英语" }], books: [book("a", "书")] });
   open(s);
   await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
   await userEvent.click(within(screen.getByRole("group", { name: "把 书 移到" })).getByRole("button", { name: "新建文件夹" }));
@@ -170,7 +173,7 @@ test("a folded folder is still folded when the shelf opens again, and broken mem
 });
 
 test("a second click while a change runs does nothing", async () => {
-  const s = server({ books: [book("a", "书")] });
+  const s = server({ folders: [MATH], books: [book("a", "书")] });
   s.api.addFolder.mockImplementation(() => new Promise(() => {}));
   open(s);
   await userEvent.click(await screen.findByRole("button", { name: "新建文件夹" }));
@@ -243,4 +246,127 @@ test("a shelf that cannot be read says why and can be read again, without losing
   await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
   expect(await screen.findByText("WL 没有及时回应，请重试。")).toBeTruthy();
   expect(screen.getByText("连不上 WL。")).toBeTruthy();
+});
+
+const taken = () => failure("folder_name_taken", "已经有叫“英语”的文件夹了。");
+
+test("a refused rename keeps the words, and cannot be cancelled while it runs", async () => {
+  const s = server({ folders: [MATH] });
+  let refuse = () => {};
+  s.api.renameFolder.mockImplementation(() => new Promise((_, reject) => { refuse = () => reject(taken()); }));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
+  await userEvent.clear(screen.getByLabelText("新名称"));
+  await userEvent.type(screen.getByLabelText("新名称"), "英语{Enter}");
+  expect(button("取消").disabled).toBe(true);
+  refuse();
+  expect(await screen.findByText("已经有叫“英语”的文件夹了。")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("新名称").value).toBe("英语");
+  expect(button("取消").disabled).toBe(false);
+});
+
+test("a refused new folder from the move menu shows the reason and keeps the words", async () => {
+  const s = server({ folders: [MATH], books: [book("a", "书")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  await userEvent.click(within(screen.getByRole("group", { name: "把 书 移到" })).getByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
+  expect(await screen.findByText("已经有叫“数学”的文件夹了。")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("新文件夹的名称").value).toBe("数学");
+  expect(s.api.moveBook).not.toHaveBeenCalled();
+});
+
+test("a failed delete shows the reason and keeps the question", async () => {
+  const s = server({ folders: [MATH] });
+  s.api.removeFolder.mockImplementation(() => Promise.reject(failure("timeout", "WL 没有及时回应，请重试。")));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  await click("删除");
+  expect(await screen.findByText("WL 没有及时回应，请重试。")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "删除“数学”？" })).toBeTruthy();
+});
+
+test("two quick clicks on a folder move the book once", async () => {
+  const s = server({ folders: [MATH], books: [book("a", "书")] });
+  s.api.moveBook.mockImplementation(() => new Promise(() => {}));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  await userEvent.dblClick(button("数学"));
+  expect(s.api.moveBook).toHaveBeenCalledTimes(1);
+  expect(button("取消").disabled).toBe(true);
+});
+
+test.each([["改名 数学", "保存"], ["删除 数学", "删除"]])("%s of a folder that is gone: the reason stays until a later change starts", async (opener, confirm) => {
+  const s = server({ folders: [MATH, { id: "e", name: "英语" }] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: opener }));
+  s.held.folders = s.held.folders.filter((f) => f.id !== "m");   // removed in another tab
+  await click(confirm);
+  expect(await screen.findByText("这个文件夹已经不在了。")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "数学" })).toBeNull();
+  await click("新建文件夹");
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "物理{Enter}");
+  expect(await screen.findByRole("region", { name: "物理" })).toBeTruthy();
+  expect(alerts()).toEqual([]);
+});
+
+test("a later import clears the reason of a failed change", async () => {
+  const s = server({ folders: [MATH] });
+  s.api.removeFolder.mockImplementation(() => Promise.reject(gone()));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  await click("删除");
+  expect(await screen.findByText("这个文件夹已经不在了。")).toBeTruthy();
+  await userEvent.type(path(), "x.pdf{Enter}");
+  expect(await screen.findByRole("button", { name: /^x\.pdf/ })).toBeTruthy();
+  expect(alerts()).toEqual([]);
+});
+
+test("the delete question starts on 取消, and closing an editor gives the focus back", async () => {
+  open(server({ folders: [MATH, { id: "e", name: "英语" }], books: [book("a", "书")] }));
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  expect(focused()).toBe(within(screen.getByRole("group", { name: "删除“数学”？" })).getByRole("button", { name: "取消" }));
+  await userEvent.keyboard("{Enter}");
+  expect(focused()).toBe(button("删除 数学"));
+
+  await click("改名 数学");
+  await click("取消");
+  expect(focused()).toBe(button("改名 数学"));
+  await click("改名 数学");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(focused()).toBe(button("改名 数学")));
+
+  await click("移动 书");
+  await click("取消");
+  expect(focused()).toBe(button("移动 书"));
+  await click("移动 书");
+  await click("数学");
+  await vi.waitFor(() => expect(focused()).toBe(button("移动 书")));
+
+  await click("新建文件夹");
+  await click("取消");
+  expect(focused()).toBe(button("新建文件夹"));
+  await click("新建文件夹");
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "物理{Enter}");
+  await vi.waitFor(() => expect(focused()).toBe(button("新建文件夹")));
+
+  await click("删除 数学");
+  await click("删除");
+  await vi.waitFor(() => expect(screen.queryByRole("region", { name: "数学" })).toBeNull());
+  expect(focused()).not.toBe(document.body);
+});
+
+test("when the folder was made but the book could not be moved, the move menu offers it", async () => {
+  const s = server({ folders: [{ id: "e", name: "英语" }], books: [book("a", "书")] });
+  s.api.moveBook.mockImplementationOnce(() => Promise.reject(failure("offline", "连不上 WL。")));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  await userEvent.click(within(screen.getByRole("group", { name: "把 书 移到" })).getByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
+  expect(await screen.findByText("连不上 WL。")).toBeTruthy();
+  expect(screen.queryByLabelText("新文件夹的名称")).toBeNull();
+  expect(focused()).toBe(button("移动 书"));
+  await userEvent.click(within(screen.getByRole("group", { name: "把 书 移到" })).getByRole("button", { name: "数学" }));
+  expect(await folderOf("数学").findByRole("button", { name: /^书/ })).toBeTruthy();
+  expect(alerts()).toEqual([]);
 });
