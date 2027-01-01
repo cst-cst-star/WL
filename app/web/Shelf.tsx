@@ -146,7 +146,7 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
     const count = books.length;
     const here = editing && "folderId" in editing && editing.folderId === folder.id ? editing.kind : null;
     if (here === "rename") {
-      return <FolderForm key="rename" label="新名称" initial={folder.name} busy={busy} onCancel={() => close({ kind: "rename", folderId: folder.id })}
+      return <FolderForm key="rename" label={`把“${folder.name}”改名为`} initial={folder.name} busy={busy} onCancel={() => close({ kind: "rename", folderId: folder.id })}
         onSave={async (name) => { await run(() => api.renameFolder(folder.id, name, folder.name)); }} />;
     }
     if (here === "remove") {

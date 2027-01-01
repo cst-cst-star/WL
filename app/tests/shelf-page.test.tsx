@@ -125,12 +125,12 @@ test("a folder made while moving a book gets the book", async () => {
 test("a folder is renamed in place", async () => {
   open(server({ folders: [MATH] }));
   await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
-  const name = screen.getByLabelText<HTMLInputElement>("新名称");
+  const name = screen.getByLabelText<HTMLInputElement>("把“数学”改名为");
   expect(name.value).toBe("数学");
   await userEvent.clear(name);
   await userEvent.type(name, "高数{Enter}");
   expect(await screen.findByRole("region", { name: "高数" })).toBeTruthy();
-  expect(screen.queryByLabelText("新名称")).toBeNull();
+  expect(screen.queryByLabelText(/改名为$/)).toBeNull();
 });
 
 test("a refused name shows the reason and keeps the words", async () => {
@@ -263,12 +263,12 @@ test("a refused rename keeps the words, and cannot be cancelled while it runs", 
   s.api.renameFolder.mockImplementation(() => new Promise((_, reject) => { refuse = () => reject(taken()); }));
   open(s);
   await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
-  await userEvent.clear(screen.getByLabelText("新名称"));
-  await userEvent.type(screen.getByLabelText("新名称"), "英语{Enter}");
+  await userEvent.clear(screen.getByLabelText("把“数学”改名为"));
+  await userEvent.type(screen.getByLabelText("把“数学”改名为"), "英语{Enter}");
   expect(button("取消").disabled).toBe(true);
   refuse();
   expect(await screen.findByText("已经有叫“英语”的文件夹了。")).toBeTruthy();
-  expect(screen.getByLabelText<HTMLInputElement>("新名称").value).toBe("英语");
+  expect(screen.getByLabelText<HTMLInputElement>("把“数学”改名为").value).toBe("英语");
   expect(button("取消").disabled).toBe(false);
 });
 
@@ -465,12 +465,12 @@ test("a rename of a folder renamed elsewhere is refused and keeps the words; sav
   const s = server({ folders: [MATH] });
   open(s);
   await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
-  await userEvent.clear(screen.getByLabelText("新名称"));
-  await userEvent.type(screen.getByLabelText("新名称"), "线代");
+  await userEvent.clear(screen.getByLabelText("把“数学”改名为"));
+  await userEvent.type(screen.getByLabelText("把“数学”改名为"), "线代");
   s.held.folders[0]!.name = "高数";   // renamed from another tab
   await click("保存");
   expect(await screen.findByText(CHANGED)).toBeTruthy();
-  expect(screen.getByLabelText<HTMLInputElement>("新名称").value).toBe("线代");
+  expect(screen.getByLabelText<HTMLInputElement>("把“高数”改名为").value).toBe("线代");
   expect(s.held.folders[0]!.name).toBe("高数");
 
   await click("保存");
@@ -489,7 +489,7 @@ test("an editor that closes after a change leaves the focus where the learner we
   await click("保存");
   await userEvent.click(path());
   finish();
-  await vi.waitFor(() => expect(screen.queryByLabelText("新名称")).toBeNull());
+  await vi.waitFor(() => expect(screen.queryByLabelText(/改名为$/)).toBeNull());
   expect(focused()).toBe(path());
 
   await click("新建文件夹");
