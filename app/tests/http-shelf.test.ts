@@ -15,14 +15,15 @@ function setup() {
   const db = openDb(path.join(dir, "wl.db"));
   onTestFinished(() => db.close());
   const queue = { resume: () => undefined };
-  const app = createApp({ library: new LibraryStore(db), shelf: new ShelfStore(db), queue, webDir: dir, log: () => undefined } as unknown as Deps);
+  const store = new ShelfStore(db);
+  const app = createApp({ library: new LibraryStore(db), shelf: store, queue, webDir: dir, log: () => undefined } as unknown as Deps);
   const pdf = writeFile(dir, "a.pdf", makePdf([{ lines: ["x"] }]));
   const send = (method: string, url: string, body?: unknown) =>
     app.request(url, { method, headers: { ...HOST, "content-type": "application/json" }, body: JSON.stringify(body) });
   const shelf = async () => await (await app.request("/api/shelf", { headers: HOST })).json() as Shelf;
   const addFolder = async (name: string) => await (await send("POST", "/api/folders", { name })).json() as Folder;
   const importBook = (folderId?: string | null) => send("POST", "/api/books", { path: pdf, folderId });
-  return { send, shelf, addFolder, importBook };
+  return { send, shelf, addFolder, importBook, queue, store };
 }
 
 const refusal = async (response: Response) => ({ status: response.status, ...(await response.json() as { error: { code: string; message: string } }).error });
@@ -56,6 +57,12 @@ test("an empty or too long name is refused with the rule", async () => {
   expect(await refusal(await send("POST", "/api/folders", {}))).toMatchObject({ status: 400, code: "bad_request" });
   expect((await shelf()).folders).toEqual([folder]);
   expect((await send("POST", "/api/folders", { name: "长".repeat(60) })).status).toBe(201);
+});
+
+test("the limit of a name counts characters, not UTF-16 units", async () => {
+  const { send } = setup();
+  expect((await send("POST", "/api/folders", { name: "📚".repeat(60) })).status).toBe(201);
+  expect(await refusal(await send("POST", "/api/folders", { name: "📘".repeat(61) }))).toMatchObject({ status: 400, code: "bad_folder_name" });
 });
 
 test("a taken name and a book moved to or from nowhere are refused; a move answers with nothing", async () => {
@@ -98,4 +105,13 @@ test("importing a known book again without a folder leaves it where it is, and w
   }
   await importBook(two.id);
   expect((await shelf()).books).toMatchObject([{ folderId: two.id }]);
+});
+
+test("a folder removed while the import runs is reported, and the new book stays outside every folder", async () => {
+  const { shelf, addFolder, importBook, queue, store } = setup();
+  const folder = await addFolder("数学");
+  // The queue is told about the book after the import and before the move into the folder.
+  queue.resume = () => { store.removeFolder(folder.id); };
+  expect(await refusal(await importBook(folder.id))).toMatchObject({ status: 404, code: "folder_missing" });
+  expect(await shelf()).toMatchObject({ folders: [], books: [{ folderId: null }] });
 });
