@@ -9,6 +9,7 @@ import { loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import { WlError } from "./errors.ts";
 import { createApp, PORT } from "./http/app.ts";
+import { ShelfStore } from "./library/shelf.ts";
 import { LibraryStore } from "./library/store.ts";
 import { consoleLog } from "./log.ts";
 import { NoteFolderService } from "./notes/folder-service.ts";
@@ -38,7 +39,7 @@ function main(): void {
     store: new StudyStore(db, path.join(config.dataDir, "selections")), library, models, log: consoleLog,
     blocks: (bookId, first, last) => queue.blocks(bookId, first, last),
   });
-  const app = createApp({ library, queue, models, study, notes: new NotesService({ library, workspaces, links }),
+  const app = createApp({ library, shelf: new ShelfStore(db), queue, models, study, notes: new NotesService({ library, workspaces, links }),
     folder: new NoteFolderService({ library, workspaces, links, dataDir: config.dataDir }), files: workspaces, log: consoleLog, webDir });
 
   const server: ServerType = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, () => {

@@ -9,7 +9,7 @@ import { saving, transaction } from "../db.ts";
 import { WlError } from "../errors.ts";
 import { checkManualSections, sectionsFromOutline } from "./sections.ts";
 
-const BOOK = "id, title, path, sha256, page_count AS pageCount, kind";
+export const BOOK = "id, title, path, sha256, page_count AS pageCount, kind";
 const SECTION = `id, book_id AS bookId, title, level, ord AS "order", start_page AS startPage, end_page AS endPage, source`;
 
 const FOREIGN_KEY_VIOLATED = 787;   // SQLITE_CONSTRAINT_FOREIGNKEY

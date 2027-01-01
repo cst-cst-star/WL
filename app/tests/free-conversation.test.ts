@@ -6,6 +6,7 @@ import { piClient } from "../server/adapters/pi.ts";
 import { Workspaces } from "../server/adapters/workspace.ts";
 import { openDb } from "../server/db.ts";
 import { createApp } from "../server/http/app.ts";
+import { ShelfStore } from "../server/library/shelf.ts";
 import { LibraryStore } from "../server/library/store.ts";
 import { NoteFolderService } from "../server/notes/folder-service.ts";
 import { NotesService } from "../server/notes/service.ts";
@@ -33,7 +34,7 @@ function start(dir: string) {
   const study = new StudyService({ store: new StudyStore(db, path.join(dir, "selections")), library, models, log, workspaces, blocks: (id, first, last) => queue.blocks(id, first, last) });
   const links = new NoteLinks(db);
   const folder = new NoteFolderService({ library, workspaces, links, dataDir: dir });
-  const app = createApp({ library, queue, models, study, folder, notes: new NotesService({ library, workspaces, links }), files: workspaces, log, webDir: dir });
+  const app = createApp({ library, shelf: new ShelfStore(db), queue, models, study, folder, notes: new NotesService({ library, workspaces, links }), files: workspaces, log, webDir: dir });
   const send = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
     const response = await app.request(`/api${url}`, { method, headers: { host: "127.0.0.1:4870", ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
     expect(response.ok, `${method} ${url}: ${response.status}`).toBe(true);

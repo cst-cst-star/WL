@@ -196,7 +196,7 @@ test("a file that was only touched, not changed, is still the book", async () =>
 });
 
 /** Undoes version 5 and all that follow. */
-const WITHOUT_TALKS = "DROP INDEX asked_order; DROP TABLE note_links; DROP TABLE settings; ALTER TABLE books DROP COLUMN setting; ALTER TABLE books DROP COLUMN web_search; DROP TABLE messages; DROP TABLE threads; DROP TABLE selections;";
+const WITHOUT_TALKS = "ALTER TABLE books DROP COLUMN folder_id; DROP TABLE folders; DROP INDEX asked_order; DROP TABLE note_links; DROP TABLE settings; ALTER TABLE books DROP COLUMN setting; ALTER TABLE books DROP COLUMN web_search; DROP TABLE messages; DROP TABLE threads; DROP TABLE selections;";
 
 test("a database from the first trial version is upgraded with its content", async () => {
   const { dir, db, store } = library();
