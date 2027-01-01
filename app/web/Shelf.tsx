@@ -54,8 +54,11 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
   if (editing && !stillThere(editing, shelf)) setEditing(null);
 
   // After the editor has closed: to the button that opened it, or to the list when that button is gone.
+  // Not when the learner has left the list meanwhile.
   useEffect(() => {
-    if (returnTo) (root.current?.querySelector<HTMLElement>(`[data-focus="${returnTo.to}"]`) ?? root.current)?.focus();
+    const at = document.activeElement;
+    if (!returnTo || (at !== document.body && !root.current?.contains(at))) return;
+    (root.current?.querySelector<HTMLElement>(`[data-focus="${returnTo.to}"]`) ?? root.current)?.focus();
   }, [returnTo, root]);
 
   const edit = (next: Editing | null) => {

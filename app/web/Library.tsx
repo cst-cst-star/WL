@@ -22,11 +22,11 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
   const [formClosed, setFormClosed] = useState(0);
 
   useEffect(() => {
-    if (formClosed) newFolder.current?.focus();
+    if (formClosed && document.activeElement === document.body) newFolder.current?.focus();
   }, [formClosed]);
 
-  // A browser takes the focus from a button that is disabled. Give it back after the change, unless the learner has
-  // gone elsewhere; when the button went with what it changed, the list gets it.
+  // A browser takes the focus from a button that is disabled. Give it back after the change, unless something else
+  // has the focus; when the button went with what it changed, the list gets it.
   useEffect(() => {
     if (busy || !pressed.current) return;
     const back = pressed.current.isConnected ? pressed.current : list.current;

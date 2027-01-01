@@ -477,3 +477,38 @@ test("a rename of a folder renamed elsewhere is refused and keeps the words; sav
   expect(await screen.findByRole("region", { name: "线代" })).toBeTruthy();
   expect(s.api.renameFolder).toHaveBeenLastCalledWith("m", "线代", "高数");
 });
+
+test("an editor that closes after a change leaves the focus where the learner went meanwhile", async () => {
+  const s = server({ folders: [MATH] });
+  let finish = () => {};
+  const later = <T,>(result: T) => new Promise<T>((resolve) => { finish = () => resolve(result); });
+  s.api.renameFolder.mockImplementation(() => later(MATH));
+  s.api.addFolder.mockImplementation(() => later({ id: "p", name: "物理" }));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
+  await click("保存");
+  await userEvent.click(path());
+  finish();
+  await vi.waitFor(() => expect(screen.queryByLabelText("新名称")).toBeNull());
+  expect(focused()).toBe(path());
+
+  await click("新建文件夹");
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "物理{Enter}");
+  await userEvent.click(path());
+  finish();
+  await vi.waitFor(() => expect(screen.queryByLabelText("新文件夹的名称")).toBeNull());
+  expect(focused()).toBe(path());
+});
+
+test("the form in the header does not take the focus from the list", async () => {
+  const s = server({ folders: [MATH] });
+  let finish = () => {};
+  s.api.addFolder.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ id: "p", name: "物理" }); }));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "物理{Enter}");
+  await click(/数学.*0 本/);
+  finish();
+  await vi.waitFor(() => expect(screen.queryByLabelText("新文件夹的名称")).toBeNull());
+  expect(focused()).toBe(button(/数学.*0 本/));
+});
