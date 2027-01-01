@@ -17,6 +17,8 @@ const MATH = { id: "m", name: "数学" };
 
 const failure = (code: string, message: string) => new ApiFailure(code, message, false);
 const gone = () => failure("folder_missing", "这个文件夹已经不在了。");
+const CHANGED = "书架已经在别处改过了。现在显示的是最新的，请看过再试。";
+const changed = () => failure("shelf_changed", CHANGED);
 
 /** A server that keeps its shelf in memory. `held` is what it has now; a test may change it behind the page's back. */
 function server(start: Partial<Shelf> = {}) {
@@ -36,14 +38,19 @@ function server(start: Partial<Shelf> = {}) {
       held.folders.push(added);
       return added;
     })),
-    renameFolder: vi.fn((id: string, name: string) => answer(() => Object.assign(folder(id), { name }))),
-    removeFolder: vi.fn((id: string) => answer(() => {
-      folder(id);
+    renameFolder: vi.fn((id: string, name: string, seen: string) => answer(() => {
+      if (folder(id).name !== seen) throw changed();
+      return Object.assign(folder(id), { name });
+    })),
+    removeFolder: vi.fn((id: string, seen: { name: string; bookIds: string[] }) => answer(() => {
+      const inside = held.books.filter((b) => b.folderId === id).map((b) => b.id);
+      if (folder(id).name !== seen.name || inside.sort().join() !== [...seen.bookIds].sort().join()) throw changed();
       held.folders = held.folders.filter((f) => f.id !== id);
       for (const b of held.books) if (b.folderId === id) b.folderId = null;
     })),
-    moveBook: vi.fn((bookId: string, folderId: string | null) => answer(() => {
+    moveBook: vi.fn((bookId: string, folderId: string | null, seen: string | null) => answer(() => {
       if (folderId !== null) folder(folderId);
+      if (held.books.some((b) => b.id === bookId && b.folderId !== seen && b.folderId !== folderId)) throw changed();
       for (const b of held.books) if (b.id === bookId) b.folderId = folderId;
     })),
     importBook: vi.fn((path: string, folderId: string | null): Promise<Book> => answer(() => {
@@ -111,7 +118,7 @@ test("a folder made while moving a book gets the book", async () => {
   await userEvent.click(within(screen.getByRole("group", { name: "把 书 移到" })).getByRole("button", { name: "新建文件夹" }));
   await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
   expect(await screen.findByRole("button", { name: /数学.*1 本/ })).toBeTruthy();
-  expect(s.api.moveBook).toHaveBeenCalledWith("a", "new1");
+  expect(s.api.moveBook).toHaveBeenCalledWith("a", "new1", null);
   expect(screen.queryByRole("group", { name: "把 书 移到" })).toBeNull();
 });
 
@@ -418,4 +425,55 @@ test("a change that ends does not take the focus from where the learner went mea
   refuse();
   expect(await screen.findByText("这个文件夹已经不在了。")).toBeTruthy();
   expect(focused()).toBe(path());
+});
+
+test("a delete from an outdated question is refused; the question then tells the new number and removes", async () => {
+  const s = server({ folders: [MATH], books: [book("a", "书", "m"), book("b", "册")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  expect(screen.getByText("删除“数学”？里面的 1 本书会回到外面。")).toBeTruthy();
+  s.held.books[1]!.folderId = "m";   // moved in from another tab
+  await click("删除");
+  expect(await screen.findByText(CHANGED)).toBeTruthy();
+  expect(screen.getByText("删除“数学”？里面的 2 本书会回到外面。")).toBeTruthy();
+  expect(s.held.folders).toEqual([MATH]);
+
+  await click("删除");
+  await vi.waitFor(() => expect(screen.queryByRole("region", { name: "数学" })).toBeNull());
+  expect(s.api.removeFolder).toHaveBeenLastCalledWith("m", { name: "数学", bookIds: ["a", "b"] });
+  expect(alerts()).toEqual([]);
+});
+
+test("a move of a book that was moved elsewhere is refused; the menu then shows where it is and moves it", async () => {
+  const s = server({ folders: [MATH, { id: "e", name: "英语" }], books: [book("a", "书")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  s.held.books[0]!.folderId = "e";   // moved from another tab
+  await click("数学");
+  expect(await screen.findByText(CHANGED)).toBeTruthy();
+  expect(s.held.books[0]!.folderId).toBe("e");
+  expect(folderOf("英语").getByRole("group", { name: "把 书 移到" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "英语" })).toBeNull();
+
+  await click("数学");
+  expect(await folderOf("数学").findByRole("button", { name: /^书/ })).toBeTruthy();
+  expect(s.api.moveBook).toHaveBeenLastCalledWith("a", "m", "e");
+  expect(alerts()).toEqual([]);
+});
+
+test("a rename of a folder renamed elsewhere is refused and keeps the words; saving again renames it", async () => {
+  const s = server({ folders: [MATH] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
+  await userEvent.clear(screen.getByLabelText("新名称"));
+  await userEvent.type(screen.getByLabelText("新名称"), "线代");
+  s.held.folders[0]!.name = "高数";   // renamed from another tab
+  await click("保存");
+  expect(await screen.findByText(CHANGED)).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("新名称").value).toBe("线代");
+  expect(s.held.folders[0]!.name).toBe("高数");
+
+  await click("保存");
+  expect(await screen.findByRole("region", { name: "线代" })).toBeTruthy();
+  expect(s.api.renameFolder).toHaveBeenLastCalledWith("m", "线代", "高数");
 });

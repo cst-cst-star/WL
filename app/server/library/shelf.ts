@@ -7,10 +7,15 @@ import { BOOK } from "./store.ts";
 
 const BY_NAME = new Intl.Collator("zh-CN", { numeric: true });
 
+const changedElsewhere = () => new WlError("logic", "shelf_changed", "书架已经在别处改过了。现在显示的是最新的，请看过再试。");
+
 // SQLite's NOCASE knows only ASCII letters and nothing about full-width ones, so names are compared here.
 const nameKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();
 
-/** Which book is in which folder. Folders group books inside WL only: no file on disk is touched. */
+/**
+ * Which book is in which folder. Folders group books inside WL only: no file on disk is touched.
+ * A change says what the learner saw and is refused when that is no longer so, as another tab may have changed it.
+ */
 export class ShelfStore {
   readonly #db: DatabaseSync;
 
@@ -40,24 +45,34 @@ export class ShelfStore {
     });
   }
 
-  renameFolder(id: string, name: string): Folder {
+  /** `seen`: the old name as shown. */
+  renameFolder(id: string, name: string, seen: string): Folder {
     return transaction(this.#db, () => {
-      this.folder(id);
+      if (this.folder(id).name !== seen) throw changedElsewhere();
       this.#checkFree(name, id);
       this.#db.prepare("UPDATE folders SET name = ? WHERE id = ?").run(name, id);
       return { id, name };
     });
   }
 
-  removeFolder(id: string): void {
-    this.folder(id);
-    this.#db.prepare("DELETE FROM folders WHERE id = ?").run(id);
+  /** `seen`: the name and the books the learner was told of. Their order does not matter. */
+  removeFolder(id: string, seen: { name: string; bookIds: string[] }): void {
+    transaction(this.#db, () => {
+      const { name } = this.folder(id);
+      const inside = this.#db.prepare("SELECT id FROM books WHERE folder_id = ?").all(id).map((row) => String(row.id));
+      const same = name === seen.name && inside.length === seen.bookIds.length && inside.every((book) => seen.bookIds.includes(book));
+      if (!same) throw changedElsewhere();
+      this.#db.prepare("DELETE FROM folders WHERE id = ?").run(id);
+    });
   }
 
-  moveBook(bookId: string, folderId: string | null): void {
+  /** `seen`: the folder the book was shown in. Only the import leaves it out: it moves the book from wherever it is. */
+  moveBook(bookId: string, folderId: string | null, seen?: string | null): void {
     transaction(this.#db, () => {
-      if (!this.#db.prepare("SELECT 1 FROM books WHERE id = ?").get(bookId)) throw new WlError("data", "book_missing", "找不到这本书。");
+      const book = this.#db.prepare("SELECT folder_id AS folderId FROM books WHERE id = ?").get(bookId);
+      if (!book) throw new WlError("data", "book_missing", "找不到这本书。");
       if (folderId !== null) this.folder(folderId);
+      if (seen !== undefined && book.folderId !== seen && book.folderId !== folderId) throw changedElsewhere();
       this.#db.prepare("UPDATE books SET folder_id = ? WHERE id = ?").run(folderId, bookId);
     });
   }

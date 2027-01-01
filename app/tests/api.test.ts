@@ -55,16 +55,16 @@ test("the shelf and its folders are asked for where the server answers", async (
   });
   await api.shelf();
   await api.addFolder("数学");
-  await api.renameFolder("f", "数学");
-  await api.removeFolder("f");
-  await api.moveBook("b", null);
+  await api.renameFolder("f", "数学", "旧名");
+  await api.removeFolder("f", { name: "数学", bookIds: ["b"] });
+  await api.moveBook("b", null, "f");
   await api.importBook("D:\\书.pdf", "f");
   expect(sent).toEqual([
     "GET /api/shelf",
     'POST /api/folders {"name":"数学"}',
-    'PUT /api/folders/f {"name":"数学"}',
-    "DELETE /api/folders/f",
-    'PUT /api/books/b/folder {"folderId":null}',
+    'PUT /api/folders/f {"name":"数学","seen":"旧名"}',
+    'DELETE /api/folders/f {"name":"数学","bookIds":["b"]}',
+    'PUT /api/books/b/folder {"folderId":null,"seen":"f"}',
     'POST /api/books {"path":"D:\\\\书.pdf","folderId":"f"}',
   ]);
 });

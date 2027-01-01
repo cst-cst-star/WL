@@ -77,17 +77,17 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
       return false;
     }
   };
-  const makeFolderFor = async (bookId: string, name: string) => {
+  const makeFolderFor = async (book: ShelfBook, name: string) => {
     let made = false;
     const moved = await run(async () => {
       const folder = await api.addFolder(name);
       made = true;
-      await api.moveBook(bookId, folder.id);
+      await api.moveBook(book.id, folder.id, book.folderId);
     });
     // The folder is there, so the same name would be refused: offer it in the move menu instead.
     if (!moved && made) {
-      setEditing({ kind: "move", bookId });
-      setReturnTo({ to: `move:${bookId}` });
+      setEditing({ kind: "move", bookId: book.id });
+      setReturnTo({ to: `move:${book.id}` });
     }
   };
   const toggle = (id: string) => {
@@ -99,7 +99,7 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
   const booksIn = (folderId: string | null) => shelf.books.filter((book) => book.folderId === folderId);
 
   const moveMenu = (book: ShelfBook) => {
-    const moveTo = (folderId: string | null) => void run(() => api.moveBook(book.id, folderId));
+    const moveTo = (folderId: string | null) => void run(() => api.moveBook(book.id, folderId, book.folderId));
     return (
       <div className="move-menu" role="group" aria-label={`把 ${book.title} 移到`}>
         {shelf.folders.filter((folder) => folder.id !== book.folderId).map((folder) => (
@@ -131,7 +131,7 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
             {here === "move" && moveMenu(book)}
             {here === "newFolderFor" && (
               <FolderForm label="新文件夹的名称" busy={busy} onCancel={() => close({ kind: "newFolderFor", bookId: book.id })}
-                onSave={(name) => makeFolderFor(book.id, name)} />
+                onSave={(name) => makeFolderFor(book, name)} />
             )}
           </li>
         );
@@ -139,18 +139,19 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
     </ul>
   );
 
-  const folderHead = (folder: Folder, count: number) => {
+  const folderHead = (folder: Folder, books: ShelfBook[]) => {
+    const count = books.length;
     const here = editing && "folderId" in editing && editing.folderId === folder.id ? editing.kind : null;
     if (here === "rename") {
       return <FolderForm key="rename" label="新名称" initial={folder.name} busy={busy} onCancel={() => close({ kind: "rename", folderId: folder.id })}
-        onSave={async (name) => { await run(() => api.renameFolder(folder.id, name)); }} />;
+        onSave={async (name) => { await run(() => api.renameFolder(folder.id, name, folder.name)); }} />;
     }
     if (here === "remove") {
       return (
         // Keyed apart from the title row, so that a focused button never turns into another one.
         <div key="remove" className="folder-remove" role="group" aria-labelledby={`remove-${folder.id}`}>
           <p id={`remove-${folder.id}`}>删除“{folder.name}”？{count > 0 && `里面的 ${count} 本书会回到外面。`}</p>
-          <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api.removeFolder(folder.id))}>删除</button>
+          <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api.removeFolder(folder.id, { name: folder.name, bookIds: books.map((book) => book.id) }))}>删除</button>
           <button type="button" autoFocus disabled={busy} onClick={() => close({ kind: "remove", folderId: folder.id })}>取消</button>
         </div>
       );
@@ -174,7 +175,7 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
         const books = booksIn(folder.id);
         return (
           <section key={folder.id} className="shelf-folder" aria-label={folder.name}>
-            {folderHead(folder, books.length)}
+            {folderHead(folder, books)}
             {!folded.includes(folder.id) && (books.length ? bookList(books) : <p className="hint">还没有书。点书旁边的“移到…”放进来。</p>)}
           </section>
         );
