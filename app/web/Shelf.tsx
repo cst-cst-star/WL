@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type RefObject } from "react";
 import { z } from "zod";
 import type { Book, Folder, Shelf as Shelved, ShelfBook } from "../shared/contracts.ts";
 import { messageOf, type Api } from "./api.ts";
 import { recall, remember } from "./remember.ts";
 
 type Props = {
+  /** The list itself. It gets the focus when the button that had it is gone. */
+  root: RefObject<HTMLDivElement | null>;
   shelf: Shelved; busy: boolean; onOpen: (book: Book) => void;
   api: Pick<Api, "addFolder" | "renameFolder" | "removeFolder" | "moveBook">;
   /** Runs one change at a time and reads the shelf again, also after a failure; rejects with the reason. */
@@ -36,13 +38,12 @@ function stillThere(editing: Editing, { folders, books }: Shelved): boolean {
 }
 
 /** The folders with their books, then the books outside every folder. */
-export function Shelf({ shelf, busy, onOpen, api, change }: Props) {
+export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [folded, setFolded] = useState(recallFolded);
   const [problem, setProblem] = useState<string | null>(null);
 
   const [returnTo, setReturnTo] = useState<{ to: string } | null>(null);
-  const root = useRef<HTMLDivElement>(null);
   const [wasBusy, setWasBusy] = useState(busy);
 
   // Adjusted while rendering: a failure is forgotten when any later change starts, one made outside this list too.
@@ -55,7 +56,7 @@ export function Shelf({ shelf, busy, onOpen, api, change }: Props) {
   // After the editor has closed: to the button that opened it, or to the list when that button is gone.
   useEffect(() => {
     if (returnTo) (root.current?.querySelector<HTMLElement>(`[data-focus="${returnTo.to}"]`) ?? root.current)?.focus();
-  }, [returnTo]);
+  }, [returnTo, root]);
 
   const edit = (next: Editing | null) => {
     setEditing(next);

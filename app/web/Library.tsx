@@ -15,12 +15,24 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
   const [importing, setImporting] = useState(false);
   const [importProblem, setImportProblem] = useState<string | null>(null);
 
+  const list = useRef<HTMLDivElement>(null);
+  /** What had the focus when the running change started. */
+  const pressed = useRef<Element | null>(null);
   const newFolder = useRef<HTMLButtonElement>(null);
   const [formClosed, setFormClosed] = useState(0);
 
   useEffect(() => {
     if (formClosed) newFolder.current?.focus();
   }, [formClosed]);
+
+  // A browser takes the focus from a button that is disabled. Give it back after the change, unless the learner has
+  // gone elsewhere; when the button went with what it changed, the list gets it.
+  useEffect(() => {
+    if (busy || !pressed.current) return;
+    const back = pressed.current.isConnected ? pressed.current : list.current;
+    pressed.current = null;
+    if (document.activeElement === document.body && back instanceof HTMLElement) back.focus({ preventScroll: true });
+  }, [busy]);
 
   const read = useCallback(() => api.shelf().then(
     (found) => { setShelf(found); setUnread(null); },
@@ -31,6 +43,7 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
 
   // Every button that starts a change is disabled while `busy`, so only one runs at a time.
   const change = async (work: () => Promise<unknown>) => {
+    pressed.current = document.activeElement;
     setBusy(true);
     setMakingProblem(null);
     setImportProblem(null);
@@ -88,7 +101,7 @@ export function Library({ api, onOpen }: { api: Api; onOpen: (book: Book) => voi
         </div>
       )}
       {shelf?.books.length === 0 && <p>还没有教材。在下面填一本 PDF 的路径，就可以开始读。</p>}
-      {shelf && <Shelf shelf={shelf} busy={busy} onOpen={onOpen} api={api} change={change} />}
+      {shelf && <Shelf root={list} shelf={shelf} busy={busy} onOpen={onOpen} api={api} change={change} />}
       <form className="import" onSubmit={(event) => void add(event)}>
         <label htmlFor="path">PDF 的完整路径</label>
         <div className="row">

@@ -370,3 +370,52 @@ test("when the folder was made but the book could not be moved, the move menu of
   expect(await folderOf("数学").findByRole("button", { name: /^书/ })).toBeTruthy();
   expect(alerts()).toEqual([]);
 });
+
+/** What a browser does when the focused button is disabled; jsdom leaves the focus on it. */
+const loseFocus = () => (document.activeElement as HTMLElement).blur();
+
+test("a refused change gives the focus back to the button that was pressed", async () => {
+  const s = server({ folders: [MATH, { id: "e", name: "英语" }], books: [book("a", "书")] });
+  const refuse = () => { loseFocus(); return Promise.reject(failure("timeout", "WL 没有及时回应，请重试。")); };
+  s.api.removeFolder.mockImplementation(refuse);
+  s.api.moveBook.mockImplementation(refuse);
+  s.api.addFolder.mockImplementation(refuse);
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  await click("删除");
+  await vi.waitFor(() => expect(focused()).toBe(button("删除")));
+  await click("取消");
+
+  await click("移动 书");
+  await click("英语");
+  await vi.waitFor(() => expect(focused()).toBe(button("英语")));
+  await click("取消");
+
+  await click("新建文件夹");
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "物理");
+  await click("保存");
+  await vi.waitFor(() => expect(focused()).toBe(button("保存")));
+});
+
+test("when the pressed button went with its folder, the focus goes to the list", async () => {
+  const s = server({ folders: [MATH], books: [book("a", "书")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  s.held.folders = [];   // removed in another tab
+  await click("删除");
+  expect(await screen.findByText("这个文件夹已经不在了。")).toBeTruthy();
+  expect(focused()?.className).toBe("shelf");
+});
+
+test("a change that ends does not take the focus from where the learner went meanwhile", async () => {
+  const s = server({ folders: [MATH] });
+  let refuse = () => {};
+  s.api.removeFolder.mockImplementation(() => new Promise((_, reject) => { refuse = () => reject(gone()); }));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  await click("删除");
+  await userEvent.click(path());
+  refuse();
+  expect(await screen.findByText("这个文件夹已经不在了。")).toBeTruthy();
+  expect(focused()).toBe(path());
+});
