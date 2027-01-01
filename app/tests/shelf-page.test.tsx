@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import type { Book, Shelf, ShelfBook } from "../shared/contracts.ts";
+import { ApiFailure, type Api } from "../web/api.ts";
+import { Library } from "../web/Library.tsx";
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const book = (id: string, title: string, folderId: string | null = null): ShelfBook =>
+  ({ id, title, folderId, path: `D:\\${id}.pdf`, sha256: "", pageCount: 12, kind: "text" });
+const MATH = { id: "m", name: "数学" };
+
+const failure = (code: string, message: string) => new ApiFailure(code, message, false);
+const gone = () => failure("folder_missing", "这个文件夹已经不在了。");
+
+/** A server that keeps its shelf in memory. `held` is what it has now; a test may change it behind the page's back. */
+function server(start: Partial<Shelf> = {}) {
+  const held: Shelf = structuredClone({ folders: [], books: [], ...start });
+  let made = 0;
+  const folder = (id: string) => {
+    const found = held.folders.find((f) => f.id === id);
+    if (!found) throw gone();
+    return found;
+  };
+  const answer = <T,>(work: () => T) => new Promise<T>((resolve) => resolve(work()));
+  const api = {
+    shelf: vi.fn(() => answer(() => structuredClone(held))),
+    addFolder: vi.fn((name: string) => answer(() => {
+      if (held.folders.some((f) => f.name === name)) throw failure("folder_name_taken", `已经有叫“${name}”的文件夹了。`);
+      const added = { id: `new${++made}`, name };
+      held.folders.push(added);
+      return added;
+    })),
+    renameFolder: vi.fn((id: string, name: string) => answer(() => Object.assign(folder(id), { name }))),
+    removeFolder: vi.fn((id: string) => answer(() => {
+      folder(id);
+      held.folders = held.folders.filter((f) => f.id !== id);
+      for (const b of held.books) if (b.folderId === id) b.folderId = null;
+    })),
+    moveBook: vi.fn((bookId: string, folderId: string | null) => answer(() => {
+      if (folderId !== null) folder(folderId);
+      for (const b of held.books) if (b.id === bookId) b.folderId = folderId;
+    })),
+    importBook: vi.fn((path: string, folderId: string | null): Promise<Book> => answer(() => {
+      const added = book("i", path, folderId);
+      held.books.push(added);
+      return added;
+    })),
+  };
+  return { held, api };
+}
+
+function open({ api }: ReturnType<typeof server>) {
+  const onOpen = vi.fn();
+  render(<Library api={api as unknown as Api} onOpen={onOpen} />);
+  return { onOpen };
+}
+
+const click = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
+const path = () => screen.getByLabelText<HTMLInputElement>("PDF 的完整路径");
+const into = () => screen.getByLabelText<HTMLSelectElement>("放进");
+/** The part of the page that shows one folder. */
+const folderOf = (name: string) => within(screen.getByRole("region", { name }));
+const alerts = () => screen.queryAllByRole("alert").map((a) => a.textContent);
+
+test("without folders the shelf only offers to make one", async () => {
+  open(server({ books: [book("a", "书")] }));
+  await screen.findByRole("button", { name: /^书/ });
+  expect(screen.getByRole("button", { name: "新建文件夹" })).toBeTruthy();
+  expect(screen.queryByLabelText("放进")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^改名/ })).toBeNull();
+});
+
+test("a new folder shows up empty and says how to fill it", async () => {
+  open(server());
+  await userEvent.click(await screen.findByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
+  expect(await screen.findByRole("button", { name: /数学.*0 本/, expanded: true })).toBeTruthy();
+  expect(folderOf("数学").getByText("还没有书。点书旁边的“移到…”放进来。")).toBeTruthy();
+  expect(screen.queryByLabelText("新文件夹的名称")).toBeNull();
+});
+
+test("a book is moved into a folder and out again", async () => {
+  open(server({ folders: [MATH], books: [book("a", "书")] }));
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  expect(screen.queryByRole("button", { name: "不放文件夹" })).toBeNull();
+  await click("数学");
+  expect(await folderOf("数学").findByRole("button", { name: /^书/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /数学.*1 本/ })).toBeTruthy();
+
+  await click("移动 书");
+  expect(screen.queryByRole("button", { name: "数学" })).toBeNull();
+  await click("不放文件夹");
+  expect(await screen.findByRole("button", { name: /数学.*0 本/ })).toBeTruthy();
+  expect(folderOf("数学").queryByRole("button", { name: /^书/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^书/ })).toBeTruthy();
+});
+
+test("a folder made while moving a book gets the book", async () => {
+  const s = server({ books: [book("a", "书")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  await userEvent.click(within(screen.getByRole("group", { name: "把 书 移到" })).getByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
+  expect(await screen.findByRole("button", { name: /数学.*1 本/ })).toBeTruthy();
+  expect(s.api.moveBook).toHaveBeenCalledWith("a", "new1");
+  expect(screen.queryByRole("group", { name: "把 书 移到" })).toBeNull();
+});
+
+test("a folder is renamed in place", async () => {
+  open(server({ folders: [MATH] }));
+  await userEvent.click(await screen.findByRole("button", { name: "改名 数学" }));
+  const name = screen.getByLabelText<HTMLInputElement>("新名称");
+  expect(name.value).toBe("数学");
+  await userEvent.clear(name);
+  await userEvent.type(name, "高数{Enter}");
+  expect(await screen.findByRole("region", { name: "高数" })).toBeTruthy();
+  expect(screen.queryByLabelText("新名称")).toBeNull();
+});
+
+test("a refused name shows the reason and keeps the words", async () => {
+  open(server({ folders: [MATH, { id: "e", name: "英语" }] }));
+  await userEvent.click(await screen.findByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
+  expect(await screen.findByText("已经有叫“数学”的文件夹了。")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("新文件夹的名称").value).toBe("数学");
+  await click("取消");
+  expect(alerts()).toEqual([]);
+});
+
+test("removing says how many books come back out, and nothing is removed before the answer", async () => {
+  const s = server({ folders: [MATH, { id: "e", name: "英语" }], books: [book("a", "书", "m"), book("b", "册", "m")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "删除 数学" }));
+  expect(screen.getByText("删除“数学”？里面的 2 本书会回到外面。")).toBeTruthy();
+  await click("取消");
+  expect(s.api.removeFolder).not.toHaveBeenCalled();
+
+  await click("删除 英语");
+  expect(screen.getByText("删除“英语”？")).toBeTruthy();
+  await click("删除 数学");
+  expect(screen.queryByText("删除“英语”？")).toBeNull();
+  await click("删除");
+  expect(await screen.findByRole("button", { name: "移动 书" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "数学" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^册/ })).toBeTruthy();
+});
+
+test("a folded folder is still folded when the shelf opens again, and broken memory folds nothing", async () => {
+  const s = server({ folders: [MATH], books: [book("a", "书", "m")] });
+  localStorage.setItem("wl:folded-folders", "{");
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: /数学.*1 本/, expanded: true }));
+  expect(screen.queryByRole("button", { name: /^书/ })).toBeNull();
+  cleanup();
+
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: /数学.*1 本/, expanded: false }));
+  expect(screen.getByRole("button", { name: /^书/ })).toBeTruthy();
+  cleanup();
+
+  localStorage.setItem("wl:folded-folders", JSON.stringify({ m: true }));
+  open(s);
+  expect(await screen.findByRole("button", { name: /^书/ })).toBeTruthy();
+});
+
+test("a second click while a change runs does nothing", async () => {
+  const s = server({ books: [book("a", "书")] });
+  s.api.addFolder.mockImplementation(() => new Promise(() => {}));
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "新建文件夹" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学");
+  await userEvent.dblClick(screen.getByRole("button", { name: "保存" }));
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "{Enter}");
+  expect(s.api.addFolder).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "移动 书" }).disabled).toBe(true);
+  await userEvent.type(path(), "x.pdf{Enter}");
+  expect(s.api.importBook).not.toHaveBeenCalled();
+});
+
+test("when a folder is gone the reason is shown and the shelf is read again", async () => {
+  const s = server({ folders: [MATH], books: [book("a", "书")] });
+  open(s);
+  await userEvent.click(await screen.findByRole("button", { name: "移动 书" }));
+  s.held.folders = [];   // removed in another tab
+  await click("数学");
+  expect(await screen.findByText("这个文件夹已经不在了。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "数学" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "数学" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^书/ })).toBeTruthy();
+});
+
+test("an import goes into the chosen folder", async () => {
+  const s = server({ folders: [MATH] });
+  const { onOpen } = open(s);
+  await screen.findByLabelText("放进");
+  await userEvent.type(path(), "x.pdf");
+  await click("导入");
+  expect(s.api.importBook).toHaveBeenLastCalledWith("x.pdf", null);
+  await userEvent.selectOptions(into(), "数学");
+  await click("导入");
+  expect(s.api.importBook).toHaveBeenLastCalledWith("x.pdf", "m");
+  expect(onOpen).toHaveBeenCalledTimes(2);
+});
+
+test("an import that loses its folder shows the book it added, keeps the path and forgets the folder", async () => {
+  const s = server({ folders: [MATH, { id: "e", name: "英语" }] });
+  s.api.importBook.mockImplementation(() => {
+    s.held.folders = s.held.folders.filter((f) => f.id !== "m");
+    s.held.books.push(book("i", "新书"));
+    return Promise.reject(gone());
+  });
+  const { onOpen } = open(s);
+  await userEvent.selectOptions(await screen.findByLabelText("放进"), "数学");
+  await userEvent.type(path(), "x.pdf");
+  await click("导入");
+  expect(await screen.findByRole("button", { name: /^新书/ })).toBeTruthy();
+  expect(alerts()).toEqual(["这个文件夹已经不在了。"]);
+  expect(path().value).toBe("x.pdf");
+  expect(into().selectedOptions[0]?.textContent).toBe("不放文件夹");
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("a shelf that cannot be read says why and can be read again, without losing the first reason", async () => {
+  const s = server({ books: [book("a", "书")] });
+  const offline = () => Promise.reject(failure("offline", "连不上 WL。"));
+  s.api.shelf.mockImplementationOnce(offline);
+  open(s);
+  expect(await screen.findByText("连不上 WL。")).toBeTruthy();
+  expect(screen.queryByText(/还没有教材/)).toBeNull();
+  await click("重新读取");
+  expect(await screen.findByRole("button", { name: /^书/ })).toBeTruthy();
+  expect(alerts()).toEqual([]);
+
+  s.api.addFolder.mockImplementationOnce(() => Promise.reject(failure("timeout", "WL 没有及时回应，请重试。")));
+  s.api.shelf.mockImplementationOnce(offline);
+  await click("新建文件夹");
+  await userEvent.type(screen.getByLabelText("新文件夹的名称"), "数学{Enter}");
+  expect(await screen.findByText("WL 没有及时回应，请重试。")).toBeTruthy();
+  expect(screen.getByText("连不上 WL。")).toBeTruthy();
+});

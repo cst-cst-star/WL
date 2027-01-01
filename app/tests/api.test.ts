@@ -42,3 +42,29 @@ test("a file is asked for before it is run", async () => {
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
   await expect(checkFile(file)).rejects.toMatchObject({ code: "offline" });
 });
+
+test("the shelf and its folders are asked for where the server answers", async () => {
+  const sent: string[] = [];
+  const folder = { id: "f", name: "数学" };
+  const book = { id: "b", title: "书", path: "D:\\书.pdf", sha256: "", pageCount: 1, kind: "text" };
+  const answers = [{ folders: [folder], books: [{ ...book, folderId: "f" }] }, folder, folder, null, null, book];
+  vi.stubGlobal("fetch", (url: string, { method, body }: { method: string; body?: string }) => {
+    sent.push([method, url, body].filter(Boolean).join(" "));
+    const answer = answers.shift();
+    return Promise.resolve(answer === null ? new Response(null, { status: 204 }) : Response.json(answer));
+  });
+  await api.shelf();
+  await api.addFolder("数学");
+  await api.renameFolder("f", "数学");
+  await api.removeFolder("f");
+  await api.moveBook("b", null);
+  await api.importBook("D:\\书.pdf", "f");
+  expect(sent).toEqual([
+    "GET /api/shelf",
+    'POST /api/folders {"name":"数学"}',
+    'PUT /api/folders/f {"name":"数学"}',
+    "DELETE /api/folders/f",
+    'PUT /api/books/b/folder {"folderId":null}',
+    'POST /api/books {"path":"D:\\\\书.pdf","folderId":"f"}',
+  ]);
+});
