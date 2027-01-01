@@ -173,7 +173,7 @@ export function Shelf({ root, shelf, busy, onOpen, api, change }: Props) {
       {shelf.folders.map((folder) => {
         const books = booksIn(folder.id);
         return (
-          <section key={folder.id} className="folder" aria-label={folder.name}>
+          <section key={folder.id} className="shelf-folder" aria-label={folder.name}>
             {folderHead(folder, books.length)}
             {!folded.includes(folder.id) && (books.length ? bookList(books) : <p className="hint">还没有书。点书旁边的“移到…”放进来。</p>)}
           </section>
@@ -194,7 +194,7 @@ export function FolderForm({ label, initial = "", busy, onSave, onCancel }: {
     void onSave(name);
   };
   return (
-    <form className="folder-form" onSubmit={submit}>
+    <form className="shelf-form" onSubmit={submit}>
       <label>{label}<input value={name} autoFocus autoComplete="off" onChange={(event) => setName(event.target.value)} /></label>
       <button type="submit" className="primary" disabled={busy}>保存</button>
       <button type="button" disabled={busy} onClick={onCancel}>取消</button>
