@@ -8,6 +8,7 @@ import { Contents } from "../web/Contents.tsx";
 import { Library } from "../web/Library.tsx";
 
 const BOOK: Book = { id: "b", title: "计算机组成原理", path: "D:\\书.pdf", sha256: "", pageCount: 40, kind: "scanned" };
+const shelf = (...books: Book[]) => () => Promise.resolve({ folders: [], books: books.map((book) => ({ ...book, folderId: null })) });
 const section = (id: string, title: string, startPage: number, endPage: number, source: Section["source"]): Section =>
   ({ id, bookId: "b", title, level: 1, order: 0, startPage, endPage, source });
 afterEach(cleanup);
@@ -15,17 +16,17 @@ afterEach(cleanup);
 test("an empty shelf explains how to add a book, and an added book is opened", async () => {
   const importBook = vi.fn(() => Promise.resolve(BOOK));
   const onOpen = vi.fn();
-  render(<Library api={{ listBooks: () => Promise.resolve([]), importBook } as unknown as Api} onOpen={onOpen} />);
+  render(<Library api={{ shelf: shelf(), importBook } as unknown as Api} onOpen={onOpen} />);
   await screen.findByText(/还没有教材/);
   await userEvent.type(screen.getByLabelText("PDF 的完整路径"), "D:\\书.pdf");
   await userEvent.click(screen.getByRole("button", { name: "导入" }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith(BOOK));
-  expect(importBook).toHaveBeenCalledWith("D:\\书.pdf");
+  expect(importBook).toHaveBeenCalledWith("D:\\书.pdf", null);
 });
 
 test("a refused import shows the reason and keeps the path", async () => {
   const importBook = () => Promise.reject(new ApiFailure("not_pdf", "这不是 PDF 文件。", false));
-  render(<Library api={{ listBooks: () => Promise.resolve([BOOK]), importBook } as unknown as Api} onOpen={() => {}} />);
+  render(<Library api={{ shelf: shelf(BOOK), importBook } as unknown as Api} onOpen={() => {}} />);
   await screen.findByRole("button", { name: /计算机组成原理/ });
   await userEvent.type(screen.getByLabelText("PDF 的完整路径"), "x.txt");
   await userEvent.click(screen.getByRole("button", { name: "导入" }));

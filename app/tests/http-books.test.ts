@@ -5,6 +5,7 @@ import type { Book, ParseProgress, Section } from "../shared/contracts.ts";
 import type { ModelClient } from "../server/tutor/model.ts";
 import { openDb } from "../server/db.ts";
 import { createApp } from "../server/http/app.ts";
+import { ShelfStore } from "../server/library/shelf.ts";
 import { LibraryStore } from "../server/library/store.ts";
 import type { NoteFolderService } from "../server/notes/folder-service.ts";
 import type { NotesService } from "../server/notes/service.ts";
@@ -28,7 +29,7 @@ function setup() {
   const webDir = path.join(dir, "dist");
   fs.mkdirSync(webDir);
   writeFile(webDir, "index.html", "<title>WL</title>");
-  const app = createApp({ library, queue, models: {} as ModelClient, study: {} as StudyService, notes: {} as NotesService, folder: {} as NoteFolderService, files: { version: () => null }, log, webDir });
+  const app = createApp({ library, shelf: new ShelfStore(db), queue, models: {} as ModelClient, study: {} as StudyService, notes: {} as NotesService, folder: {} as NoteFolderService, files: { version: () => null }, log, webDir });
   const pdf = writeFile(dir, "书 a.pdf", makePdf([{ lines: ["x"] }, { lines: ["y"] }], [{ title: "一", page: 1 }]));
   const get = (url: string, headers = {}) => app.request(url, { headers: { ...HOST, ...headers } });
   const send = (method: string, url: string, body?: unknown) =>

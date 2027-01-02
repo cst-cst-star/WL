@@ -4,21 +4,25 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { ManualSection } from "../../shared/contracts.ts";
 import { WlError } from "../errors.ts";
+import type { ShelfStore } from "../library/shelf.ts";
 import type { LibraryStore } from "../library/store.ts";
 import type { ParseQueue } from "../parsing/queue.ts";
 import { check, errorResponse, readBody } from "./respond.ts";
 
-const ImportBody = z.object({ path: z.string() });
+const ImportBody = z.object({ path: z.string(), folderId: z.string().nullish() });
 const SectionsBody = z.object({ base: z.array(ManualSection), sections: z.array(ManualSection) });
 const PageNumber = z.coerce.number().int().min(1);
 const PageRange = z.object({ first: PageNumber, last: PageNumber });
 
-export function bookRoutes({ library, queue }: { library: LibraryStore; queue: ParseQueue }): Hono {
+export function bookRoutes({ library, shelf, queue }: { library: LibraryStore; shelf: ShelfStore; queue: ParseQueue }): Hono {
   return new Hono()
     .get("/books", (c) => c.json(library.listBooks()))
     .post("/books", async (c) => {
-      const book = await library.importBook((await readBody(c, ImportBody)).path);
+      const { path, folderId } = await readBody(c, ImportBody);
+      if (folderId != null) shelf.folder(folderId);   // refused before anything is added
+      const book = await library.importBook(path);
       queue.resume(book.id);   // a book imported again from a new place may have been paused
+      if (folderId != null) shelf.moveBook(book.id, folderId);   // none chosen: a known book stays where it is
       return c.json(book, 201);
     })
     .get("/books/:id/file", async (c) => sendFile(c, await library.bookFile(c.req.param("id"))))

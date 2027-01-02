@@ -66,6 +66,9 @@ export const MIGRATIONS = [
   `ALTER TABLE messages ADD COLUMN asked INTEGER;
    UPDATE messages SET asked = rowid;
    CREATE UNIQUE INDEX asked_order ON messages(asked);`,
+  // Removing a folder puts its books back on the shelf itself; it never removes them.
+  `CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
+   ALTER TABLE books ADD COLUMN folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL;`,
 ];
 
 export function openDb(file: string): DatabaseSync {

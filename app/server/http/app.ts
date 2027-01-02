@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { routePath } from "hono/route";
 import type { Workspaces } from "../adapters/workspace.ts";
 import { WlError } from "../errors.ts";
+import type { ShelfStore } from "../library/shelf.ts";
 import type { LibraryStore } from "../library/store.ts";
 import { framesOf, type Log } from "../log.ts";
 import type { ParseQueue } from "../parsing/queue.ts";
@@ -18,6 +19,7 @@ import { fileRoutes } from "./files.ts";
 import { errorResponse } from "./respond.ts";
 import { noteFolderRoutes } from "./note-folder.ts";
 import { noteRoutes } from "./notes.ts";
+import { shelfRoutes } from "./shelf.ts";
 import { threadRoutes } from "./threads.ts";
 
 const PDFJS_DIR = path.dirname(fileURLToPath(import.meta.resolve("pdfjs-dist/package.json")));
@@ -31,7 +33,7 @@ const CONTENT_POLICY = [
   "font-src 'self' data:", "worker-src 'self' blob:", "frame-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
 
-export type Deps = { library: LibraryStore; queue: ParseQueue; models: ModelClient; study: StudyService; notes: NotesService; folder: NoteFolderService; files: Pick<Workspaces, "version">; log: Log; webDir: string };
+export type Deps = { library: LibraryStore; shelf: ShelfStore; queue: ParseQueue; models: ModelClient; study: StudyService; notes: NotesService; folder: NoteFolderService; files: Pick<Workspaces, "version">; log: Log; webDir: string };
 
 export function createApp(deps: Deps): Hono {
   const app = new Hono();
@@ -49,6 +51,7 @@ export function createApp(deps: Deps): Hono {
   });
 
   app.route("/api", bookRoutes(deps));
+  app.route("/api", shelfRoutes(deps));
   app.route("/api", authRoutes(deps));
   app.route("/api", threadRoutes(deps));
   app.route("/api", noteRoutes(deps));

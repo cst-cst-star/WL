@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, QuestionRow, Section, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote, type TakeNote } from "../shared/contracts.ts";
+import { ApiError, AuthStatus, Block, Book, BookSetting, FolderFile, Folder, FolderFound, FolderView, ModelInfo, Note, NoteInfo, ParseProgress, QuestionRow, Section, Shelf, StudyEvent, TakenNote, Thread, type AdoptNote, type FileRef, type ManualSection, type NewSide, type NoteChange, type SaveNote, type SendNote, type TakeNote } from "../shared/contracts.ts";
 
 /** What the next question is about: something picked in the book, or words of an answer. */
 export type Attached = NonNullable<NewSide>;
@@ -77,7 +77,13 @@ const noteUrl = (bookId: string, name: string) => `/books/${bookId}/notes/${enco
 
 export const api = {
   listBooks: () => call(z.array(Book), "GET", "/books"),
-  importBook: (path: string) => call(Book, "POST", "/books", { path }, IMPORT_TIMEOUT_MS),
+  shelf: () => call(Shelf, "GET", "/shelf"),
+  addFolder: (name: string) => call(Folder, "POST", "/folders", { name }),
+  /** `seen`, here and in the two below, is what the page showed: the server refuses the change when that is no longer so. */
+  renameFolder: (id: string, name: string, seen: string) => call(Folder, "PUT", `/folders/${id}`, { name, seen }),
+  removeFolder: (id: string, seen: { name: string; bookIds: string[] }) => call(Nothing, "DELETE", `/folders/${id}`, seen),
+  moveBook: (bookId: string, folderId: string | null, seen: string | null) => call(Nothing, "PUT", `/books/${bookId}/folder`, { folderId, seen }),
+  importBook: (path: string, folderId: string | null) => call(Book, "POST", "/books", { path, folderId }, IMPORT_TIMEOUT_MS),
   fileUrl: (bookId: string) => `/api/books/${bookId}/file`,
   progress: (bookId: string) => call(ParseProgress, "GET", `/books/${bookId}/progress`),
   resume: (bookId: string) => call(Nothing, "POST", `/books/${bookId}/resume`),

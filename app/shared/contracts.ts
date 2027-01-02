@@ -14,6 +14,18 @@ export const Book = z.object({
 });
 export type Book = z.infer<typeof Book>;
 
+export const FolderName = z.string().trim().min(1).max(60);
+export const Folder = z.object({ id: z.string(), name: z.string() });
+export type Folder = z.infer<typeof Folder>;
+
+/** A book and the folder it is in; null: outside every folder. */
+export const ShelfBook = Book.extend({ folderId: z.string().nullable() });
+export type ShelfBook = z.infer<typeof ShelfBook>;
+
+/** Both lists are in the order they are shown. */
+export const Shelf = z.object({ folders: z.array(Folder), books: z.array(ShelfBook) });
+export type Shelf = z.infer<typeof Shelf>;
+
 export const Section = z.object({
   id: z.string(), bookId: z.string(), title: z.string(), level: z.number().int().min(1), order: z.number().int().min(0),
   startPage: Page, endPage: Page, source: z.enum(["outline", "manual"]),
